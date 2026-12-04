@@ -1,0 +1,4 @@
+id,name,type,capacity,equipment
+C101,Classroom 101,classroom,60,projector|whiteboard
+C102,Classroom 102,classroom,40,whiteboard
+L201,Computer Lab 201,lab,30,computers|projector

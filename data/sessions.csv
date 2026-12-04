@@ -1,0 +1,7 @@
+id,course,faculty,group,enrollment,duration_minutes,room_type,equipment
+S01,Data Structures,F01,CS-A,45,90,classroom,projector
+S02,Discrete Mathematics,F02,CS-A,35,60,classroom,whiteboard
+S03,Programming Lab,F03,CS-B,25,120,lab,computers
+S04,Algorithms,F01,CS-C,30,60,classroom,projector
+S05,Databases Lab,F02,CS-D,35,90,lab,computers
+S06,Computer Networks,F02,CS-B,38,60,classroom,whiteboard

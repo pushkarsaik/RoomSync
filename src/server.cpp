@@ -1,0 +1,266 @@
+#define WIN32_LEAN_AND_MEAN
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+#include "roomsync.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace {
+
+constexpr unsigned short port = 8080;
+constexpr std::size_t maxHeader = 16 * 1024;
+constexpr std::size_t maxBody = 1024 * 1024;
+
+struct Socket {
+    SOCKET handle;
+    explicit Socket(SOCKET value) : handle(value) {}
+    Socket(const Socket&) = delete;
+    Socket& operator=(const Socket&) = delete;
+    ~Socket() {
+        if (handle != INVALID_SOCKET) {
+            closesocket(handle);
+        }
+    }
+};
+
+struct Winsock {
+    Winsock() {
+        WSADATA data{};
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+            throw std::runtime_error("Cannot initialize Winsock");
+        }
+    }
+    ~Winsock() { WSACleanup(); }
+};
+
+std::string jsonString(const std::string& value) {
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string result = "\"";
+    for (const unsigned char character : value) {
+        if (character < 32) {
+            result += "\\u00";
+            result += hex[character >> 4];
+            result += hex[character & 15];
+            continue;
+        }
+        if (character == '"' || character == '\\') {
+            result += '\\';
+        }
+        result += static_cast<char>(character);
+    }
+    return result + '"';
+}
+
+std::string scheduleJson(const roomsync::Dataset& data, const roomsync::Schedule& schedule) {
+    std::ostringstream result;
+    result << "{\"assignments\":[";
+    const char* comma = "";
+    for (const auto& entry : schedule.assignments) {
+        const auto& room = data.rooms[entry.room];
+        const auto& session = data.sessions[entry.session];
+        result << comma << "{\"id\":" << jsonString(session.id)
+               << ",\"course\":" << jsonString(session.course)
+               << ",\"section\":" << jsonString(session.group)
+               << ",\"faculty\":" << jsonString(session.faculty)
+               << ",\"type\":" << jsonString(session.roomType)
+               << ",\"room\":" << jsonString(room.id)
+               << ",\"roomName\":" << jsonString(room.name)
+               << ",\"day\":" << jsonString(roomsync::dayName(entry.interval.start.day))
+               << ",\"start\":" << jsonString(roomsync::formatTime(entry.interval.start.minute))
+               << ",\"end\":" << jsonString(roomsync::formatTime(entry.interval.endMinute)) << '}';
+        comma = ",";
+    }
+    result << "],\"unassigned\":[";
+    comma = "";
+    for (const auto& entry : schedule.unassigned) {
+        const auto& session = data.sessions[entry.session];
+        result << comma << "{\"id\":" << jsonString(session.id)
+               << ",\"course\":" << jsonString(session.course)
+               << ",\"section\":" << jsonString(session.group)
+               << ",\"type\":" << jsonString(session.roomType)
+               << ",\"reason\":" << jsonString(entry.reason) << '}';
+        comma = ",";
+    }
+    result << "],\"rooms\":[";
+    comma = "";
+    for (const auto& room : data.rooms) {
+        result << comma << "{\"id\":" << jsonString(room.id)
+               << ",\"name\":" << jsonString(room.name) << '}';
+        comma = ",";
+    }
+    result << "]}";
+    return result.str();
+}
+
+void reply(SOCKET socket, const std::string& status, const std::string& type, const std::string& body) {
+    const auto message = "HTTP/1.1 " + status + "\r\nContent-Type: " + type +
+        "\r\nContent-Length: " + std::to_string(body.size()) +
+        "\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\r\n" + body;
+    std::size_t sent = 0;
+    while (sent < message.size()) {
+        const auto written = send(socket, message.data() + sent, static_cast<int>(message.size() - sent), 0);
+        if (written <= 0) {
+            return;
+        }
+        sent += static_cast<std::size_t>(written);
+    }
+}
+
+void errorReply(SOCKET socket, const std::string& status, const std::string& error) {
+    reply(socket, status, "application/json; charset=utf-8", "{\"error\":" + jsonString(error) + '}');
+}
+
+bool receive(SOCKET socket, std::string& data) {
+    char buffer[4096];
+    const auto count = recv(socket, buffer, sizeof(buffer), 0);
+    if (count <= 0) {
+        return false;
+    }
+    data.append(buffer, static_cast<std::size_t>(count));
+    return true;
+}
+
+void serve(SOCKET socket) {
+    const DWORD timeout = 5000;
+    setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+
+    std::string data;
+    auto divider = data.find("\r\n\r\n");
+    while (divider == std::string::npos && data.size() <= maxHeader && receive(socket, data)) {
+        divider = data.find("\r\n\r\n");
+    }
+    if (divider == std::string::npos || divider > maxHeader) {
+        errorReply(socket, "400 Bad Request", "Invalid request headers");
+        return;
+    }
+
+    std::istringstream request(data.substr(0, divider));
+    std::string line;
+    std::getline(request, line);
+    std::istringstream requestLine(line);
+    std::string method, path, version;
+    requestLine >> method >> path >> version;
+    std::unordered_map<std::string, std::string> headers;
+    while (std::getline(request, line)) {
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) {
+            errorReply(socket, "400 Bad Request", "Malformed header");
+            return;
+        }
+        auto name = line.substr(0, colon);
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char value) {
+            return static_cast<char>(std::tolower(value));
+        });
+        const auto first = line.find_first_not_of(" \t\r", colon + 1);
+        const auto last = line.find_last_not_of(" \t\r");
+        if (!headers.emplace(name, first == std::string::npos ? "" : line.substr(first, last - first + 1)).second) {
+            errorReply(socket, "400 Bad Request", "Repeated header");
+            return;
+        }
+    }
+    const auto& host = headers["host"];
+    if (version != "HTTP/1.1" || (host != "127.0.0.1:8080" && host != "localhost:8080")) {
+        errorReply(socket, "400 Bad Request", "Open RoomSync at http://127.0.0.1:8080");
+        return;
+    }
+    if (method == "POST" && path == "/api/schedule") {
+        const auto origin = headers.find("origin");
+        if (origin != headers.end() && origin->second != "http://" + host) {
+            errorReply(socket, "403 Forbidden", "Use the local RoomSync page to generate the timetable");
+            return;
+        }
+        if (headers["content-type"] != "application/x-roomsync" || headers.count("transfer-encoding") != 0) {
+            errorReply(socket, "415 Unsupported Media Type", "Expected RoomSync workbook data");
+            return;
+        }
+        const auto& length = headers["content-length"];
+        if (length.empty() || length.size() > 7 || length.find_first_not_of("0123456789") != std::string::npos ||
+            std::stoul(length) > maxBody) {
+            errorReply(socket, "413 Content Too Large", "Workbook tables exceed the 1 MB upload limit");
+            return;
+        }
+        const auto size = std::stoul(length);
+        const auto bodyStart = divider + 4;
+        while (data.size() - bodyStart < size && receive(socket, data)) {
+        }
+        if (data.size() - bodyStart < size) {
+            errorReply(socket, "400 Bad Request", "Incomplete workbook data");
+            return;
+        }
+        std::istringstream body(data.substr(bodyStart, size));
+        try {
+            const auto dataset = roomsync::loadWorkbookTables(body);
+            const auto schedule = roomsync::scheduleGreedy(dataset);
+            reply(socket, "200 OK", "application/json; charset=utf-8", scheduleJson(dataset, schedule));
+        } catch (const std::runtime_error& error) {
+            errorReply(socket, "422 Unprocessable Content", error.what());
+        }
+        return;
+    }
+
+    static const std::unordered_map<std::string, std::pair<std::string, std::string>> assets{
+        {"/", {"index.html", "text/html; charset=utf-8"}},
+        {"/style.css", {"style.css", "text/css; charset=utf-8"}},
+        {"/app.js", {"app.js", "text/javascript; charset=utf-8"}},
+        {"/workbook.js", {"workbook.js", "text/javascript; charset=utf-8"}}
+    };
+    const auto asset = assets.find(path);
+    if (method != "GET" || asset == assets.end()) {
+        errorReply(socket, "404 Not Found", "Page not found");
+        return;
+    }
+    std::ifstream file("web/" + asset->second.first, std::ios::binary);
+    if (!file) {
+        errorReply(socket, "500 Internal Server Error", "Start roomsync-web from the project folder");
+        return;
+    }
+    const std::string body((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    reply(socket, "200 OK", asset->second.second, body);
+}
+
+} // namespace
+
+int main() {
+    try {
+        const Winsock winsock;
+        const Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(port);
+        if (listener.handle == INVALID_SOCKET ||
+            bind(listener.handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR ||
+            listen(listener.handle, SOMAXCONN) == SOCKET_ERROR) {
+            throw std::runtime_error("Cannot listen on port 8080 (Winsock error " +
+                                     std::to_string(WSAGetLastError()) + ')');
+        }
+        std::cout << "RoomSync is running at http://127.0.0.1:8080\n" << std::flush;
+        for (;;) {
+            const Socket client(accept(listener.handle, nullptr, nullptr));
+            if (client.handle == INVALID_SOCKET) {
+                throw std::runtime_error("Could not accept a local connection");
+            }
+            try {
+                serve(client.handle);
+            } catch (const std::exception& error) {
+                std::cerr << "RoomSync request failed: " << error.what() << '\n';
+                errorReply(client.handle, "500 Internal Server Error", "The timetable could not be generated");
+            }
+        }
+    } catch (const std::exception& error) {
+        std::cerr << "RoomSync: " << error.what() << '\n';
+        return 1;
+    }
+}
