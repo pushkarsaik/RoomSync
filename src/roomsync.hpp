@@ -122,6 +122,7 @@ bool intervalsOverlap(const Interval& first, const Interval& second);
 std::vector<Conflict> auditConflicts(const Dataset& data, const Schedule& schedule);
 RoomWindow parseClosure(const Dataset& data, const std::string& room, const std::string& day,
                         const std::string& start, const std::string& end);
+void updateRoom(Dataset& data, const std::string& fields);
 Repair repairSchedule(const Dataset& data, const Schedule& before, RoomWindow closure);
 std::vector<RoomUsage> roomUsage(const Dataset& data, const Schedule& schedule);
 std::vector<Measurement> compareStrategies(const Dataset& data, int iterations = 1);

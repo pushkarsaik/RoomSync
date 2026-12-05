@@ -1,5 +1,13 @@
 #include "roomsync.hpp"
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -49,17 +57,35 @@ const char* strategyName(Strategy strategy) {
     throw std::runtime_error("Unknown strategy");
 }
 
+namespace {
+double monotonicMilliseconds() {
+#ifdef _WIN32
+    // Older MinGW's steady_clock has millisecond resolution. QPC can time
+    // the sub-millisecond fixtures without rounding whole runs to zero.
+    static const double countsPerMillisecond = [] {
+        LARGE_INTEGER counts{};
+        QueryPerformanceFrequency(&counts);
+        return counts.QuadPart / 1000.0;
+    }();
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return now.QuadPart / countsPerMillisecond;
+#else
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
+}
+} // namespace
+
 std::vector<Measurement> compareStrategies(const Dataset& data, int iterations) {
     if (iterations < 1) throw std::runtime_error("At least one benchmark iteration is required");
-    using Clock = std::chrono::steady_clock;
     std::vector<Measurement> result;
     for (auto strategy : {Strategy::FirstFit, Strategy::ColoringGreedy, Strategy::ColoringBacktracking}) {
         double elapsed = 0;
         Schedule schedule;
         for (int i = 0; i < iterations; ++i) {
-            const auto start = Clock::now();
+            const auto start = monotonicMilliseconds();
             schedule = plan(data, strategy);
-            elapsed += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            elapsed += monotonicMilliseconds() - start;
         }
         int occupied = 0, available = 0;
         for (const auto usage : roomUsage(data, schedule)) {
@@ -77,6 +103,21 @@ std::vector<Measurement> compareStrategies(const Dataset& data, int iterations) 
 // O(N + R + F * weekdays). The stress fixture has a one-color faculty clique.
 Dataset makeDataset(const std::string& profile) {
     Dataset data;
+    if (profile == "scarce") {
+        data.rooms = {{"R1", "Multi-equipment Room", "classroom", 40, {"projector", "whiteboard", "audio"}},
+                      {"R2", "Projection Room", "classroom", 41, {"projector"}},
+                      {"R3", "Whiteboard Room", "classroom", 42, {"whiteboard"}},
+                      {"R4", "Audio Room", "classroom", 43, {"audio"}}};
+        data.starts = {{0, 540}};
+        const std::array<const char*, 4> needs{{"projector", "whiteboard", "whiteboard", "audio"}};
+        for (int i = 0; i < 4; ++i) {
+            const auto suffix = std::to_string(i + 1);
+            data.facultyWindows.push_back({"F" + suffix, {{0, 540}, 600}});
+            data.sessions.push_back({"S" + suffix, "Course " + suffix, "F" + suffix, "G" + suffix,
+                                     30, 60, "classroom", {needs[i]}});
+        }
+        return data;
+    }
     if (profile == "stress") {
         data.rooms = {{"L101", "Computing Lab", "lab", 70, {"computers"}}};
         data.starts = {{0, 540}, {0, 600}};
@@ -89,7 +130,7 @@ Dataset makeDataset(const std::string& profile) {
     }
     const bool rvce = profile == "rvce";
     const int count = profile == "small" ? 10 : profile == "medium" ? 50 : profile == "large" ? 200 : rvce ? 36 : 0;
-    if (count == 0) throw std::runtime_error("Use dataset small, medium, large, rvce or stress");
+    if (count == 0) throw std::runtime_error("Use dataset small, medium, large, rvce, scarce or stress");
     const int roomCount = count >= 100 ? 12 : 6;
     for (int i = 0; i < roomCount; ++i) {
         const bool lab = i >= roomCount / 2;

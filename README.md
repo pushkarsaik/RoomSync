@@ -1,21 +1,23 @@
 # RoomSync
 
-RoomSync is a local C++14 web app that generates weekly classroom and lab timetables from an Excel workbook. Every row in the teaching plan expands into the requested number of meetings for the selected sections. The C++ backend assigns rooms and times, checks conflicts, and reports sessions it could not place.
+RoomSync is an RVCE CSE Data Structures and Algorithms project for weekly classroom and laboratory scheduling. The backend is C++14. It implements its own graph coloring, room search, chained hash table, and binary heap. The browser uses HTML, CSS and JavaScript for Excel upload, administration and presenting results.
 
-## Run the web app on Windows
+## Build and run on Windows
 
-From the project folder in PowerShell, with MinGW `g++` on your path:
+Install MinGW with `g++` on your path. From the project folder in PowerShell:
 
 ```powershell
-g++ -std=c++14 -Wall -Wextra -Wpedantic src/server.cpp src/input.cpp src/scheduler.cpp -o roomsync-web.exe -lws2_32
+.\build.ps1 -Test
 .\roomsync-web.exe
 ```
 
-Open [RoomSync on localhost](http://127.0.0.1:8080) in an up-to-date browser with `DecompressionStream` support, such as Edge or Chrome. Select **Try sample data** to generate eight Data Structures meetings across sections 3A and 3B. For your own data, select an Excel `.xlsx` file and click **Generate timetable**. Filter by section or room and use **Download current view** to save the displayed timetable as CSV. Press Ctrl+C in PowerShell to stop the server.
+Open [RoomSync on localhost](http://127.0.0.1:8080) in a browser with `DecompressionStream` support. Try the eight-meeting workbook demo, load the 36-meeting **RVCE-style CSE** dataset, or upload the [sample Excel workbook](outputs/roomsync-sample/RoomSync-Sample.xlsx). Filter the grid by group, room or faculty. Use **Download current view** to get a CSV. Stop the server with Ctrl+C.
 
-### Workbook format
+**Room administration** adds or edits room attributes and regenerates the timetable. **Mark a room unavailable** closes one period or a whole day. Repair updates the existing timetable and shows its before/after differences, including classes still without a placement. Loading a dataset starts a fresh session. Edits and closures live in memory while the server runs.
 
-Use the following sheet names and put the headers in row 1. Column order is flexible.
+## Input data
+
+Use these worksheet names with headers in row 1. Column order is flexible.
 
 | Sheet | Headers | Example data row |
 | --- | --- | --- |
@@ -24,39 +26,68 @@ Use the following sheet names and put the headers in row 1. Column order is flex
 | Teaching Plan | `section`, `course`, `faculty`, `meetings_per_week`, `duration_minutes`, `room_type`, `equipment` | `semester:3`, `Data Structures`, `F03`, `1`, `120`, `lab`, `computers` |
 | Slots | `day`, `start` | `Thu`, `09:00` |
 | Faculty | `faculty`, `day`, `start`, `end` | `F03`, `Thu`, `09:00`, `11:00` |
-| Room Availability *(optional)* | `room`, `day`, `start`, `end` | `L201`, `Thu`, `09:00`, `12:00` |
+| Room Availability (optional) | `room`, `day`, `start`, `end` | `L201`, `Thu`, `09:00`, `12:00` |
 
-- Enter one teaching-plan row for each lecture or lab requirement. Use a section ID such as `3A` for one section or `semester:3` for all sections whose semester is `3`. Every section needs a teaching plan. Use a consistent course name across its rows.
-- The section enrollment is the capacity required for each meeting, including labs. Enter equipment as pipe-separated names, such as `computers|projector`. Leave equipment blank when none is required. The room types are `classroom` and `lab`.
-- Use `Mon` through `Fri` and Excel time cells or `HH:MM` text. `Slots` lists allowed starts. Each session must fit entirely inside the faculty availability and the room availability where supplied. Faculty without entries are unavailable. A room with entries in **Room Availability** is only open during the listed windows. Rooms without entries are available throughout the listed schedule.
-- Use plain `.xlsx` files of up to 10 MB. The C++ server accepts up to 1 MB of extracted table data and 3,000 generated sessions. It listens only on your computer.
+- A teaching-plan row applies to one `section` such as `3A` or to all sections in a semester via `semester:3`. Use separate rows for lectures and labs. The plan expands into weekly class meetings, each with a stable session ID, course, faculty, student group, duration, type, equipment and section enrollment.
+- Use `Mon` through `Sat` and Excel time cells or `HH:MM` text. Each listed start supplies a 60-minute period. Longer classes need continuous supplied periods and must fit inside faculty and room availability. Sessions can end on a period boundary or earlier. A missing faculty entry means unavailable. A room without availability entries is open throughout the advertised periods.
+- Use `classroom` and `lab` as room types. Separate equipment tags with `|`. Room type, capacity and equipment are checked before search. An incompatible request appears in the unassigned list with a reason. Workbook format errors return sheet and row information where available.
+- Upload limits are 10 MB for the `.xlsx`, 1 MB of extracted table data, 3,000 generated sessions, and three million feasible room-and-period pairs.
 
-The greedy scheduler prefers to spread repeat meetings of the same type and course across different days when it can. If a meeting cannot be placed, the app shows it separately with the reason.
-
-## Run the terminal baseline on Windows
-
-From the project folder in PowerShell, with `g++` on your path:
+The legacy CLI reads the baseline `rooms.csv`, `sessions.csv`, `slots.csv` and `faculty.csv` in `data/` by default. It preserves the original greedy scheduler, including its allowed-start behavior. Pass a different CSV dataset directory as an argument:
 
 ```powershell
-g++ -std=c++14 -Wall -Wextra -Wpedantic src/main.cpp src/input.cpp src/scheduler.cpp -o roomsync.exe
 .\roomsync.exe
+.\roomsync.exe data/rvce
 ```
 
-The program reads `data/` by default. To use another dataset, run `.\roomsync.exe "path to dataset"`.
+## Architecture
 
-## Enter your rooms and classes
+```text
+Excel workbook ──► browser XLSX reader ──► small C++ HTTP server
+                     HTML / CSS / JS                │
+          timetable, audit, dashboard ◄── JSON ◄─────┤
+                                                     ▼
+ CSV loader / dataset generator ───────────────► C++ scheduling engine
+                                               domains → graph → rooms
+                                               bookings → audit / repair
+ CLI ─────────────────────────────────────────► dataset benchmarks
+```
 
-| File | What to enter |
-| --- | --- |
-| `data/rooms.csv` | One row per room. Give it a unique ID, a name, a type (`classroom` or `lab`), its seating capacity, and its equipment. |
-| `data/sessions.csv` | One row per class meeting. Supply a unique session ID, course, faculty ID, student group ID, enrollment, duration in minutes, required room type, and required equipment. |
-| `data/slots.csv` | Allowed start times, using `Mon` through `Fri` and 24-hour `HH:MM`. A meeting can continue past another start time. |
-| `data/faculty.csv` | Available time windows for each faculty member. Adjacent and overlapping windows on the same day are combined. A missing faculty entry gives that person no available time. |
+The workbook loader expands recurring requests into individual meetings. The scheduler validates eligible room/period domains, builds an adjacency list for classes that share faculty or groups, then runs the selected strategy. All placements use half-open interval checks, so a class ending at 10:00 can share its resources with one starting at 10:00. The independent audit checks room, faculty and group calendars. A pair that shares several resources counts once per conflicting resource.
 
-Keep the headers from the sample files. Separate equipment items with `|`, as in `projector|whiteboard`. Leave the last field empty for a room or session without equipment. The baseline uses unquoted CSV fields, so names cannot contain commas or double quotes. Rooms are available at any listed start that can accommodate the full session within the same day.
+### Algorithms for the viva
 
-## How the baseline schedules
+| Component | What it does | Time complexity |
+| --- | --- | --- |
+| Chained hash table | Index room IDs, faculty availability, course meetings and bookings. Separate chains handle collisions and grow at 75% load. | Expected O(1) lookup/insert for bounded IDs, worst-case O(n) |
+| Binary heap | Rank meetings by remaining feasible rooms in MRV. The original CLI also uses it for initial domain-size priority. | O(log n) push/pop |
+| Domain construction | Remove statically impossible rooms and periods before search. | O(N(RE + T(W + RA))) plus availability sorting |
+| Conflict graph | Connect pairs sharing faculty or a student group. | O(N²) time, O(N + G) space |
+| DSATUR | Pick the uncolored class with the most distinct neighboring colors. Break ties by degree and available periods. Check full intervals and use room pressure to break overloaded choices. | O(N² + TG + NT) with bounded ID costs |
+| Greedy first-fit | Try room and period choices in order. The coloring variant fixes colors first. | O(PB) once domains are built |
+| MRV room backtracking | Fix colors, recompute live room counts, try the fewest options first, then undo failed decisions. Keep the best partial answer found. | Exponential worst case. Each node costs O(N log N + NRB), with a 6,000-node limit |
+| Interval audit | Sort each resource calendar and emit overlaps. | O(N log N + K) |
+| Closure repair | Queue displaced classes and try same-time replacements first. Compare solutions by affected classes restored, collateral moves, then time changes. | Exponential worst case, capped at 5,000 nodes per tier and two collateral moves |
 
-The scheduler builds a conflict graph connecting sessions that share a faculty member or student group. It computes the compatible rooms and faculty-compatible time intervals for each session. A priority queue processes sessions with the fewest initial room-and-time combinations first. The scheduler then chooses the earliest conflict-free start and the smallest available suitable room at that time. A meeting ending at 10:00 can share a room, faculty member, or group with one starting at 10:00.
+`N` is sessions, `R` rooms, `T` candidate starts, `E` required equipment per request, `W` faculty and offered-period window checks per start, `A` room-window checks, `G` graph edges, `P` feasible room/period pairs, `B` booking checks per candidate, and `K` reported overlaps.
 
-The sample schedules five of six sessions. The Databases Lab request needs 35 seats, and the only lab seats 30. Backtracking, room-closure rescheduling, and strategy comparison are later project milestones.
+## Datasets, benchmarks and tests
+
+```powershell
+.\build.ps1 -Test
+New-Item -ItemType Directory -Force data/my-medium | Out-Null
+.\roomsync.exe --generate medium data/my-medium
+.\roomsync.exe --benchmark outputs/benchmarks.csv
+```
+
+The generator provides `small` (10), `medium` (50), `large` (200), `rvce` (36 realistic-style synthetic meetings), `scarce` (four meetings competing for equipment), and `stress` (five meetings competing for one two-period lab and lecturer). The RVCE-style sample does not use an official college timetable. The `data/rvce` and `data/stress` folders contain generated CSV examples.
+
+[Benchmark results](outputs/benchmarks.csv) are from five runs per strategy on the same in-memory profiles. The mean runtime includes validation and search, with dataset generation and result auditing outside the timed section. Success is placed meetings divided by requested meetings. Utilization is occupied room minutes divided by minutes in the advertised periods when rooms are open. Time and utilization may change with hardware, inputs or closures.
+
+The unit tests cover hash collisions and growth, heap order, interval boundaries, DSATUR conflicts, room backtracking, early rejection, room closure with and without collateral moves, utilization and the infeasible stress fixture.
+
+## Limits
+
+- Graph coloring is heuristic. Once it picks times, room backtracking keeps them fixed. A partial timetable or a budget cutoff can occur even when a full schedule exists with different colors. Repair uses its own bounded search over times and rooms and preserves previously unassigned classes as unassigned.
+- The server is a Windows Winsock process listening only on loopback, with one in-memory dataset. It is designed for a local demo.
+- Each meeting uses the whole group’s enrollment. Lab batch splitting can be modeled as separate groups in input when their clash constraints permit it.

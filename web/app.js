@@ -5,6 +5,8 @@ const form = get("upload");
 const status = get("status");
 const view = get("view");
 const filter = get("filter");
+const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const labels = { section: "Group / section", room: "Room", faculty: "Faculty" };
 let timetable;
 
 const sample = {
@@ -37,46 +39,53 @@ for (const [name, headers] of Object.entries(schema)) {
   get("schema").append(label, values);
 }
 
-async function generate(load) {
-  const buttons = [...form.querySelectorAll("button")];
+async function request(path, payload, message, fresh = false) {
+  const activeForm = document.activeElement?.form || form;
+  const buttons = [...document.querySelectorAll("form button")];
   buttons.forEach((button) => { button.disabled = true; });
-  form.setAttribute("aria-busy", "true");
+  activeForm.setAttribute("aria-busy", "true");
   status.removeAttribute("data-error");
-  status.textContent = "Generating the timetable…";
-  get("results").hidden = true;
+  status.textContent = message;
   try {
-    const response = await fetch("/api/schedule", {
+    const response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/x-roomsync" },
-      body: encodeTables(await load()),
+      body: await payload(),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "The timetable could not be generated.");
     timetable = result;
-    view.value = "section";
-    setFilters();
+    if (fresh) view.value = "section";
+    setFilters(!fresh);
+    setRooms(!fresh);
+    showDashboard();
+    showRepair(path === "/api/closure");
     const count = timetable.assignments.length;
     const missing = timetable.unassigned.length;
-    get("totals").textContent = `${count} of ${count + missing} sessions scheduled · ${missing} unassigned`;
+    get("totals").textContent = `${count} of ${count + missing} sessions scheduled · ${missing} unassigned · ${timetable.conflicts.length} conflicts`;
     get("results").hidden = false;
-    status.textContent = "Timetable generated.";
+    status.textContent = path === "/api/closure" ? "Room closure applied." : "Timetable generated.";
+    if (timetable.limited) status.textContent += " The search limit was reached. The best schedule found is shown.";
   } catch (error) {
     status.dataset.error = "";
     status.textContent = error.message;
   } finally {
-    form.removeAttribute("aria-busy");
+    activeForm.removeAttribute("aria-busy");
     buttons.forEach((button) => { button.disabled = false; });
   }
 }
 
-function setFilters() {
-  const byRoom = view.value === "room";
-  get("filter-label").textContent = byRoom ? "Room" : "Section";
-  const groups = [...new Set([...timetable.assignments, ...timetable.unassigned].map((row) => row.section))].sort();
-  const options = byRoom
+function setFilters(keep = false) {
+  const selection = keep ? filter.value : "";
+  const dimension = view.value;
+  get("filter-label").textContent = labels[dimension];
+  const values = [...new Set([...timetable.assignments, ...timetable.unassigned].map((row) => row[dimension]))].sort();
+  const options = dimension === "room"
     ? timetable.rooms.map(({ id, name }) => new Option(`${id} · ${name}`, id))
-    : groups.map((section) => new Option(section, section));
-  filter.replaceChildren(new Option(byRoom ? "All rooms" : "All sections", ""), ...options);
+    : values.map((value) => new Option(value, value));
+  const all = { section: "All sections", room: "All rooms", faculty: "All faculty" };
+  filter.replaceChildren(new Option(all[dimension], ""), ...options);
+  if (options.some((option) => option.value === selection)) filter.value = selection;
   showTimetable();
 }
 
@@ -88,25 +97,47 @@ const typeName = (type) => type === "lab" ? "Lab" : "Classroom";
 
 function showTimetable() {
   const assignments = visibleAssignments();
-  get("schedule").tBodies[0].replaceChildren(...assignments.map((row) => {
+  const conflicts = new Set(timetable.conflicts.flatMap(({ first, second }) => [first, second]));
+  const periods = [...new Set(timetable.periods.map(({ start }) => start))].sort();
+  const cells = new Map();
+  for (const row of assignments) {
+    const key = `${row.day} ${row.start}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(row);
+  }
+  get("schedule").tBodies[0].replaceChildren(...periods.map((time) => {
     const tr = document.createElement("tr");
-    const values = [row.day, `${row.start}–${row.end}`, row.course, typeName(row.type), row.section, row.room, row.faculty];
-    for (const [index, value] of values.entries()) {
+    const hour = document.createElement("th");
+    hour.scope = "row";
+    hour.textContent = time;
+    tr.append(hour);
+    for (const day of days) {
       const cell = tr.insertCell();
-      if (index === 3) {
-        const tag = document.createElement("span");
-        tag.className = row.type === "lab" ? "tag lab" : "tag";
-        tag.textContent = value;
-        cell.append(tag);
-      } else {
-        cell.textContent = value;
+      for (const row of cells.get(`${day} ${time}`) || []) {
+        const card = document.createElement("article");
+        card.className = `meeting ${row.type === "lab" ? "lab" : "lecture"}`;
+        card.dataset.session = row.id;
+        if (conflicts.has(row.id)) card.classList.add("conflicted");
+        const title = document.createElement("strong");
+        title.textContent = row.course;
+        const details = document.createElement("span");
+        details.textContent = `${typeName(row.type)} · ${row.start}–${row.end}`;
+        const resources = document.createElement("span");
+        resources.textContent = `${row.section} · ${row.room} · ${row.faculty}`;
+        card.append(title, details, resources);
+        if (conflicts.has(row.id)) {
+          const warning = document.createElement("span");
+          warning.textContent = "Booking conflict";
+          card.append(warning);
+        }
+        cell.append(card);
       }
     }
     return tr;
   }));
   get("empty").hidden = assignments.length > 0;
   get("export").disabled = assignments.length === 0;
-  const problems = timetable.unassigned.filter((row) => view.value !== "section" || !filter.value || row.section === filter.value);
+  const problems = timetable.unassigned.filter((row) => view.value === "room" || !filter.value || row[view.value] === filter.value);
   const unassigned = get("unassigned");
   unassigned.hidden = problems.length === 0;
   unassigned.querySelector("ul").replaceChildren(...problems.map((row) => {
@@ -114,6 +145,87 @@ function showTimetable() {
     issue.textContent = `${row.id} · ${row.section} · ${row.course} (${typeName(row.type)}): ${row.reason}`;
     return issue;
   }));
+  const conflictPanel = get("conflict-panel");
+  conflictPanel.hidden = timetable.conflicts.length === 0;
+  conflictPanel.querySelector("ul").replaceChildren(...timetable.conflicts.map(({ first, second, resource }) => {
+    const item = document.createElement("li");
+    item.textContent = `${resource} overlaps in ${first} and ${second}.`;
+    return item;
+  }));
+}
+
+function setRooms(keep) {
+  const edit = get("room-edit");
+  const close = get("close-room");
+  for (const select of [edit, close]) {
+    const selection = keep ? select.value : "";
+    select.replaceChildren(...timetable.rooms.map(({ id, name }) => new Option(`${id} · ${name}`, id)));
+    if (select === edit) select.prepend(new Option("Add a new room", ""));
+    if ([...select.options].some((option) => option.value === selection)) select.value = selection;
+  }
+  fillRoomForm();
+  setClosurePeriods();
+}
+
+function fillRoomForm() {
+  const room = timetable.rooms.find(({ id }) => id === get("room-edit").value);
+  for (const field of ["id", "name", "type", "capacity", "equipment"]) {
+    get(`room-${field}`).value = room?.[field] ?? (field === "type" ? "classroom" : "");
+  }
+  get("room-id").readOnly = Boolean(room);
+}
+
+function setClosurePeriods() {
+  const period = get("close-period");
+  const options = timetable.periods.filter(({ day }) => day === get("close-day").value).map(({ start }) => start).sort();
+  const allDay = get("close-mode").value === "day";
+  const previous = period.value;
+  period.replaceChildren(...(options.length ? options.map((start) => new Option(start, start)) : [new Option("No periods on this day", "")]));
+  if (options.includes(previous)) period.value = previous;
+  get("close-period-field").hidden = allDay;
+  period.disabled = allDay;
+  period.required = !allDay;
+}
+
+const percentage = (n, d) => d ? 100 * n / d : 0;
+const percent = (value) => `${value.toFixed(1)}%`;
+
+function textRow(values) {
+  const tr = document.createElement("tr");
+  for (const value of values) tr.insertCell().textContent = value;
+  return tr;
+}
+
+function showDashboard() {
+  get("usage").replaceChildren(...timetable.rooms.map((room) => {
+    const line = document.createElement("div");
+    line.className = "usage-row";
+    const title = document.createElement("span");
+    const value = percentage(room.occupied, room.available);
+    title.textContent = `${room.id} · ${percent(value)}`;
+    const meter = document.createElement("meter");
+    meter.min = 0;
+    meter.max = 100;
+    meter.value = value;
+    meter.setAttribute("aria-label", `${room.name} utilization`);
+    line.append(title, meter);
+    return line;
+  }));
+  get("strategies").replaceChildren(...timetable.comparisons.map((row) => textRow([
+    row.name + (row.limited ? " (search limit)" : ""), row.ms.toFixed(3), `${row.placed}/${row.requested}`,
+    percent(percentage(row.placed, row.requested)), percent(row.utilization), row.conflicts,
+  ])));
+}
+
+function showRepair(show) {
+  get("repair").hidden = !show;
+  if (!show) return;
+  const { changes, collateral } = timetable;
+  get("repair-summary").textContent = `${changes.length} ${changes.length === 1 ? "change" : "changes"} · ${collateral} other ${collateral === 1 ? "class" : "classes"} moved.`;
+  const placement = (entry) => entry ? `${entry.day} ${entry.start}–${entry.end} · ${entry.room}` : "Unassigned";
+  get("repair-body").replaceChildren(...changes.map(({ before, after }) => textRow([
+    `${before.course} · ${before.section} · ${before.id}`, placement(before), placement(after),
+  ])));
 }
 
 function csvCell(value) {
@@ -137,9 +249,30 @@ function download() {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   const file = get("workbook").files[0];
-  if (file) generate(() => readWorkbook(file));
+  if (file) request("/api/schedule", async () => encodeTables(await readWorkbook(file)), "Generating the timetable…", true);
 });
-get("sample").addEventListener("click", () => generate(() => sample));
-view.addEventListener("change", setFilters);
+get("sample").addEventListener("click", () => request("/api/schedule", () => encodeTables(sample), "Generating the sample timetable…", true));
+get("load-dataset").addEventListener("submit", (event) => {
+  event.preventDefault();
+  request("/api/dataset", () => get("profile").value, "Loading the dataset…", true);
+});
+get("room-edit").addEventListener("change", fillRoomForm);
+get("close-mode").addEventListener("change", setClosurePeriods);
+get("close-day").addEventListener("change", setClosurePeriods);
+get("room-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  request("/api/room", () => [get("room-edit").value ? "edit" : "add",
+    ...["id", "name", "type", "capacity", "equipment"].map((field) => get(`room-${field}`).value),
+  ].join("\t"), "Saving the room and regenerating…");
+});
+get("closure-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const wholeDay = get("close-mode").value === "day";
+  const start = wholeDay ? "00:00" : get("close-period").value;
+  const hour = Number(start.slice(0, 2));
+  const end = wholeDay || hour === 23 ? "24:00" : `${String(hour + 1).padStart(2, "0")}:${start.slice(3)}`;
+  request("/api/closure", () => [get("close-room").value, get("close-day").value, start, end].join("\t"), "Repairing the timetable…");
+});
+view.addEventListener("change", () => setFilters());
 filter.addEventListener("change", showTimetable);
 get("export").addEventListener("click", download);

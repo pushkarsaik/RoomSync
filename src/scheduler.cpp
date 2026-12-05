@@ -347,12 +347,13 @@ public:
         const auto& meeting = domains_.data.sessions[session];
         const auto interval = domains_.at(session, choice.slot);
         std::vector<Index> result;
+        std::unordered_set<Index> seen;
         for (const auto* calendar : {room_.find(domains_.data.rooms[choice.room].id),
                                     faculty_.find(meeting.faculty), group_.find(meeting.group)}) {
             if (!calendar) continue;
             for (Index booked : *calendar) {
                 if (intervalsOverlap(interval, domains_.at(booked, entries[booked].slot)) &&
-                    std::find(result.begin(), result.end(), booked) == result.end()) result.push_back(booked);
+                    seen.insert(booked).second) result.push_back(booked);
             }
         }
         return result;

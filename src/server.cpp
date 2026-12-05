@@ -18,6 +18,8 @@
 
 namespace {
 
+using namespace roomsync;
+
 constexpr unsigned short port = 8080;
 constexpr std::size_t maxHeader = 16 * 1024;
 constexpr std::size_t maxBody = 1024 * 1024;
@@ -62,23 +64,38 @@ std::string jsonString(const std::string& value) {
     return result + '"';
 }
 
-std::string scheduleJson(const roomsync::Dataset& data, const roomsync::Schedule& schedule) {
+struct State {
+    Dataset data;
+    Schedule schedule;
+    bool loaded = false;
+};
+
+std::string placementJson(const Dataset& data, const Assignment& entry) {
+    const auto& room = data.rooms[entry.room];
+    const auto& session = data.sessions[entry.session];
+    std::ostringstream result;
+    result << "{\"id\":" << jsonString(session.id)
+           << ",\"course\":" << jsonString(session.course)
+           << ",\"section\":" << jsonString(session.group)
+           << ",\"faculty\":" << jsonString(session.faculty)
+           << ",\"type\":" << jsonString(session.roomType)
+           << ",\"room\":" << jsonString(room.id)
+           << ",\"roomName\":" << jsonString(room.name)
+           << ",\"day\":" << jsonString(dayName(entry.interval.start.day))
+           << ",\"start\":" << jsonString(formatTime(entry.interval.start.minute))
+           << ",\"end\":" << jsonString(formatTime(entry.interval.endMinute)) << '}';
+    return result.str();
+}
+
+std::string scheduleJson(const State& state, const std::vector<Change>& changes = {}, std::size_t collateral = 0) {
+    const auto& data = state.data;
+    const auto& schedule = state.schedule;
+    const auto usage = roomUsage(data, schedule);
     std::ostringstream result;
     result << "{\"assignments\":[";
     const char* comma = "";
     for (const auto& entry : schedule.assignments) {
-        const auto& room = data.rooms[entry.room];
-        const auto& session = data.sessions[entry.session];
-        result << comma << "{\"id\":" << jsonString(session.id)
-               << ",\"course\":" << jsonString(session.course)
-               << ",\"section\":" << jsonString(session.group)
-               << ",\"faculty\":" << jsonString(session.faculty)
-               << ",\"type\":" << jsonString(session.roomType)
-               << ",\"room\":" << jsonString(room.id)
-               << ",\"roomName\":" << jsonString(room.name)
-               << ",\"day\":" << jsonString(roomsync::dayName(entry.interval.start.day))
-               << ",\"start\":" << jsonString(roomsync::formatTime(entry.interval.start.minute))
-               << ",\"end\":" << jsonString(roomsync::formatTime(entry.interval.endMinute)) << '}';
+        result << comma << placementJson(data, entry);
         comma = ",";
     }
     result << "],\"unassigned\":[";
@@ -88,18 +105,59 @@ std::string scheduleJson(const roomsync::Dataset& data, const roomsync::Schedule
         result << comma << "{\"id\":" << jsonString(session.id)
                << ",\"course\":" << jsonString(session.course)
                << ",\"section\":" << jsonString(session.group)
+               << ",\"faculty\":" << jsonString(session.faculty)
                << ",\"type\":" << jsonString(session.roomType)
                << ",\"reason\":" << jsonString(entry.reason) << '}';
         comma = ",";
     }
     result << "],\"rooms\":[";
     comma = "";
-    for (const auto& room : data.rooms) {
+    for (std::size_t i = 0; i < data.rooms.size(); ++i) {
+        const auto& room = data.rooms[i];
+        std::vector<std::string> items(room.equipment.begin(), room.equipment.end());
+        std::sort(items.begin(), items.end());
+        std::string equipment;
+        for (const auto& item : items) equipment += (equipment.empty() ? "" : "|") + item;
         result << comma << "{\"id\":" << jsonString(room.id)
-               << ",\"name\":" << jsonString(room.name) << '}';
+               << ",\"name\":" << jsonString(room.name) << ",\"type\":" << jsonString(room.type)
+               << ",\"equipment\":" << jsonString(equipment) << ",\"capacity\":" << room.capacity
+               << ",\"occupied\":" << usage[i].occupied << ",\"available\":" << usage[i].available << '}';
         comma = ",";
     }
-    result << "]}";
+    result << "],\"conflicts\":[";
+    comma = "";
+    for (const auto& entry : auditConflicts(data, schedule)) {
+        result << comma << "{\"first\":" << jsonString(data.sessions[entry.first].id)
+               << ",\"second\":" << jsonString(data.sessions[entry.second].id)
+               << ",\"resource\":" << jsonString(entry.resource) << '}';
+        comma = ",";
+    }
+    result << "],\"periods\":[";
+    comma = "";
+    for (const auto& start : data.starts) {
+        result << comma << "{\"day\":" << jsonString(dayName(start.day))
+               << ",\"start\":" << jsonString(formatTime(start.minute)) << '}';
+        comma = ",";
+    }
+    result << "],\"comparisons\":[";
+    comma = "";
+    for (const auto& row : compareStrategies(data)) {
+        result << comma << "{\"name\":" << jsonString(strategyName(row.strategy)) << ",\"ms\":" << row.milliseconds
+               << ",\"placed\":" << row.placed << ",\"requested\":" << row.requested
+               << ",\"utilization\":" << row.utilization << ",\"conflicts\":" << row.conflicts
+               << ",\"limited\":" << (row.limited ? "true" : "false") << '}';
+        comma = ",";
+    }
+    result << "],\"changes\":[";
+    comma = "";
+    for (const auto& change : changes) {
+        result << comma << "{\"before\":" << placementJson(data, change.before) << ",\"after\":"
+               << (change.placed ? placementJson(data, change.after) : "null")
+               << ",\"affected\":" << (change.affected ? "true" : "false") << '}';
+        comma = ",";
+    }
+    result << "],\"collateral\":" << collateral
+           << ",\"limited\":" << (schedule.searchLimited ? "true" : "false") << '}';
     return result.str();
 }
 
@@ -131,7 +189,39 @@ bool receive(SOCKET socket, std::string& data) {
     return true;
 }
 
-void serve(SOCKET socket) {
+std::string applyRequest(State& state, const std::string& path, const std::string& body) {
+    State next;
+    Repair repair;
+    if (path == "/api/schedule") {
+        std::istringstream input(body);
+        next.data = loadWorkbookTables(input);
+    } else if (path == "/api/dataset") {
+        next.data = makeDataset(body);
+    } else {
+        if (!state.loaded) throw std::runtime_error("Load a dataset before changing rooms");
+        next.data = state.data;
+        if (path == "/api/room") {
+            updateRoom(next.data, body);
+        } else {
+            std::istringstream input(body);
+            std::string room, day, start, end;
+            if (!std::getline(input, room, '\t') || !std::getline(input, day, '\t') ||
+                !std::getline(input, start, '\t') || !std::getline(input, end) || input.peek() != EOF) {
+                throw std::runtime_error("Enter a room, day, start and end time");
+            }
+            const auto closure = parseClosure(next.data, room, day, start, end);
+            repair = repairSchedule(next.data, state.schedule, closure);
+            next.data.closures.push_back(closure);
+        }
+    }
+    next.schedule = path == "/api/closure" ? std::move(repair.schedule) : plan(next.data, Strategy::ColoringBacktracking);
+    next.loaded = true;
+    auto json = scheduleJson(next, repair.changes, repair.collateral);
+    state = std::move(next);
+    return json;
+}
+
+void serve(SOCKET socket, State& state) {
     const DWORD timeout = 5000;
     setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
     setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
@@ -175,7 +265,8 @@ void serve(SOCKET socket) {
         errorReply(socket, "400 Bad Request", "Open RoomSync at http://127.0.0.1:8080");
         return;
     }
-    if (method == "POST" && path == "/api/schedule") {
+    if (method == "POST" && (path == "/api/schedule" || path == "/api/dataset" ||
+                            path == "/api/room" || path == "/api/closure")) {
         const auto origin = headers.find("origin");
         if (origin != headers.end() && origin->second != "http://" + host) {
             errorReply(socket, "403 Forbidden", "Use the local RoomSync page to generate the timetable");
@@ -199,11 +290,9 @@ void serve(SOCKET socket) {
             errorReply(socket, "400 Bad Request", "Incomplete workbook data");
             return;
         }
-        std::istringstream body(data.substr(bodyStart, size));
         try {
-            const auto dataset = roomsync::loadWorkbookTables(body);
-            const auto schedule = roomsync::scheduleGreedy(dataset);
-            reply(socket, "200 OK", "application/json; charset=utf-8", scheduleJson(dataset, schedule));
+            auto json = applyRequest(state, path, data.substr(bodyStart, size));
+            reply(socket, "200 OK", "application/json; charset=utf-8", json);
         } catch (const std::runtime_error& error) {
             errorReply(socket, "422 Unprocessable Content", error.what());
         }
@@ -247,13 +336,14 @@ int main() {
                                      std::to_string(WSAGetLastError()) + ')');
         }
         std::cout << "RoomSync is running at http://127.0.0.1:8080\n" << std::flush;
+        State state;
         for (;;) {
             const Socket client(accept(listener.handle, nullptr, nullptr));
             if (client.handle == INVALID_SOCKET) {
                 throw std::runtime_error("Could not accept a local connection");
             }
             try {
-                serve(client.handle);
+                serve(client.handle, state);
             } catch (const std::exception& error) {
                 std::cerr << "RoomSync request failed: " << error.what() << '\n';
                 errorReply(client.handle, "500 Internal Server Error", "The timetable could not be generated");

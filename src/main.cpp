@@ -16,7 +16,7 @@ int main(int argc, char* argv[]) {
             constexpr int iterations = 5;
             output << "dataset,strategy,runs,mean_ms,placed,requested,success_pct,room_utilization_pct,conflicts,search_limited\n";
             output << std::fixed << std::setprecision(4);
-            for (const std::string profile : {"small", "medium", "large", "rvce", "stress"}) {
+            for (const std::string profile : {"small", "medium", "large", "rvce", "scarce", "stress"}) {
                 for (const auto& row : roomsync::compareStrategies(roomsync::makeDataset(profile), iterations)) {
                     output << profile << ',' << roomsync::strategyName(row.strategy) << ',' << iterations << ','
                            << row.milliseconds << ',' << row.placed << ',' << row.requested << ','

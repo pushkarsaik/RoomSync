@@ -1,16 +1,19 @@
 dataset,strategy,runs,mean_ms,placed,requested,success_pct,room_utilization_pct,conflicts,search_limited
-small,First-fit,5,0.2032,10,10,100.0000,4.7619,0,0
-small,DSATUR + greedy rooms,5,0.1966,10,10,100.0000,4.7619,0,0
-small,DSATUR + MRV backtracking,5,0.3108,10,10,100.0000,4.7619,0,0
-medium,First-fit,5,0.9998,50,50,100.0000,23.8095,0,0
-medium,DSATUR + greedy rooms,5,1.1086,50,50,100.0000,23.8095,0,0
-medium,DSATUR + MRV backtracking,5,1.1102,50,50,100.0000,23.8095,0,0
-large,First-fit,5,8.6500,200,200,100.0000,48.4127,0,0
-large,DSATUR + greedy rooms,5,6.4722,200,200,100.0000,48.4127,0,0
-large,DSATUR + MRV backtracking,5,7.4816,200,200,100.0000,48.4127,0,0
-rvce,First-fit,5,0.8302,36,36,100.0000,17.8571,0,0
-rvce,DSATUR + greedy rooms,5,0.8076,36,36,100.0000,17.8571,0,0
-rvce,DSATUR + MRV backtracking,5,0.7972,36,36,100.0000,17.8571,0,0
-stress,First-fit,5,0.0000,1,5,20.0000,100.0000,0,0
-stress,DSATUR + greedy rooms,5,0.0000,1,5,20.0000,100.0000,0,0
-stress,DSATUR + MRV backtracking,5,0.0000,1,5,20.0000,100.0000,0,0
+small,First-fit,5,0.1587,10,10,100.0000,4.7619,0,0
+small,DSATUR + greedy rooms,5,0.1274,10,10,100.0000,4.7619,0,0
+small,DSATUR + MRV backtracking,5,0.1213,10,10,100.0000,4.7619,0,0
+medium,First-fit,5,0.8878,50,50,100.0000,23.8095,0,0
+medium,DSATUR + greedy rooms,5,0.5837,50,50,100.0000,23.8095,0,0
+medium,DSATUR + MRV backtracking,5,0.5625,50,50,100.0000,23.8095,0,0
+large,First-fit,5,8.6131,200,200,100.0000,48.4127,0,0
+large,DSATUR + greedy rooms,5,3.3418,200,200,100.0000,48.4127,0,0
+large,DSATUR + MRV backtracking,5,3.4558,200,200,100.0000,48.4127,0,0
+rvce,First-fit,5,0.5113,36,36,100.0000,17.8571,0,0
+rvce,DSATUR + greedy rooms,5,0.3664,36,36,100.0000,17.8571,0,0
+rvce,DSATUR + MRV backtracking,5,0.3630,36,36,100.0000,17.8571,0,0
+scarce,First-fit,5,0.0066,3,4,75.0000,75.0000,0,0
+scarce,DSATUR + greedy rooms,5,0.0069,3,4,75.0000,75.0000,0,0
+scarce,DSATUR + MRV backtracking,5,0.0169,4,4,100.0000,100.0000,0,0
+stress,First-fit,5,0.0064,1,5,20.0000,100.0000,0,0
+stress,DSATUR + greedy rooms,5,0.0063,1,5,20.0000,100.0000,0,0
+stress,DSATUR + MRV backtracking,5,0.0066,1,5,20.0000,100.0000,0,0

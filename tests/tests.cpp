@@ -85,6 +85,11 @@ int main() {
         for (const auto& row : compareStrategies(makeDataset("stress"))) {
             check(row.placed == 1 && row.requested == 5 && row.conflicts == 0, "Stress case must remain partially infeasible");
         }
+        const auto scarce = makeDataset("scarce");
+        check(plan(scarce, Strategy::ColoringGreedy).assignments.size() == 3, "Scarce fixture should defeat greedy placement");
+        const auto solved = plan(scarce, Strategy::ColoringBacktracking);
+        check(solved.assignments.size() == 4 && auditConflicts(scarce, solved).empty(),
+              "Backtracking failed to undo the first MRV decision");
         std::cout << "RoomSync unit tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

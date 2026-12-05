@@ -319,6 +319,23 @@ RoomWindow parseClosure(const Dataset& data, const std::string& room, const std:
     return {static_cast<std::size_t>(found - data.rooms.begin()), availability({room, day, start, end})};
 }
 
+void updateRoom(Dataset& data, const std::string& fields) {
+    if (fields.find_first_of("\r\n\f") != std::string::npos) throw std::runtime_error("Room fields must be on one line");
+    const auto row = split(fields, '\t');
+    if (row.size() != 6 || (row[0] != "add" && row[0] != "edit")) throw std::runtime_error("Invalid room fields");
+    auto room = readRoom({row.begin() + 1, row.end()});
+    const auto existing = std::find_if(data.rooms.begin(), data.rooms.end(), [&](const Room& current) {
+        return current.id == room.id;
+    });
+    if (row[0] == "edit") {
+        if (existing == data.rooms.end()) throw std::runtime_error("Unknown room '" + room.id + "'");
+        *existing = std::move(room);
+    } else {
+        if (existing != data.rooms.end()) throw std::runtime_error("Room ID already exists: " + room.id);
+        data.rooms.push_back(std::move(room));
+    }
+}
+
 std::string formatTime(int minute) {
     std::ostringstream output;
     output << std::setfill('0') << std::setw(2) << minute / 60 << ':'
