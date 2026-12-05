@@ -9,6 +9,9 @@
 
 namespace roomsync {
 
+constexpr int weekDays = 6;
+constexpr int periodMinutes = 60;
+
 struct Time {
     int day;
     int minute;
@@ -55,6 +58,7 @@ struct Dataset {
     std::vector<Time> starts;
     std::vector<FacultyWindow> facultyWindows;
     std::vector<RoomWindow> roomWindows;
+    std::vector<RoomWindow> closures;
 };
 
 struct Assignment {
@@ -71,11 +75,25 @@ struct Unassigned {
 struct Schedule {
     std::vector<Assignment> assignments;
     std::vector<Unassigned> unassigned;
+    bool searchLimited = false;
+};
+
+enum class Strategy { FirstFit, ColoringGreedy, ColoringBacktracking };
+
+struct Conflict {
+    std::size_t first;
+    std::size_t second;
+    std::string resource;
 };
 
 Dataset loadDataset(const std::string& directory);
 Dataset loadWorkbookTables(std::istream& input);
 Schedule scheduleGreedy(const Dataset& data);
+Schedule plan(const Dataset& data, Strategy strategy);
+bool intervalsOverlap(const Interval& first, const Interval& second);
+std::vector<Conflict> auditConflicts(const Dataset& data, const Schedule& schedule);
+RoomWindow parseClosure(const Dataset& data, const std::string& room, const std::string& day,
+                        const std::string& start, const std::string& end);
 std::string formatInterval(const Interval& interval);
 const char* dayName(int day);
 std::string formatTime(int minute);

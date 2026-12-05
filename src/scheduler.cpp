@@ -1,13 +1,21 @@
 #include "roomsync.hpp"
+#include "structures.hpp"
 
 #include <algorithm>
 #include <array>
 #include <numeric>
-#include <queue>
+#include <stdexcept>
 #include <tuple>
 #include <unordered_map>
 
 namespace roomsync {
+
+// Half-open intervals allow consecutive bookings. Comparing two intervals is O(1).
+bool intervalsOverlap(const Interval& first, const Interval& second) {
+    return first.start.day == second.start.day && first.start.minute < second.endMinute &&
+           second.start.minute < first.endMinute;
+}
+
 namespace {
 
 using ConflictGraph = std::vector<std::vector<std::size_t>>;
@@ -17,12 +25,8 @@ bool earlier(const Time& left, const Time& right) {
     return std::tie(left.day, left.minute) < std::tie(right.day, right.minute);
 }
 
-bool overlaps(const Interval& first, const Interval& second) {
-    return first.start.day == second.start.day && first.start.minute < second.endMinute &&
-           second.start.minute < first.endMinute;
-}
-
 ConflictGraph buildConflicts(const std::vector<Session>& sessions) {
+    // Pairwise graph construction is O(N²) time and O(N + E) storage.
     ConflictGraph graph(sessions.size());
     for (std::size_t first = 0; first < sessions.size(); ++first) {
         for (std::size_t second = first + 1; second < sessions.size(); ++second) {
@@ -105,12 +109,11 @@ Schedule scheduleGreedy(const Dataset& data) {
         std::size_t count = 0;
     };
     std::vector<Options> options(data.sessions.size());
-    auto lowerPriority = [&](std::size_t left, std::size_t right) {
-        return std::tie(options[left].count, data.sessions[left].id) >
+    auto higherPriority = [&](std::size_t left, std::size_t right) {
+        return std::tie(options[left].count, data.sessions[left].id) <
                std::tie(options[right].count, data.sessions[right].id);
     };
-    std::priority_queue<std::size_t, std::vector<std::size_t>, decltype(lowerPriority)> pending(
-        lowerPriority);
+    BinaryHeap<std::size_t, decltype(higherPriority)> pending(higherPriority);
 
     Schedule result;
     for (std::size_t index = 0; index < data.sessions.size(); ++index) {
@@ -152,13 +155,12 @@ Schedule scheduleGreedy(const Dataset& data) {
     // A value equal to the session count represents a session without an assignment.
     std::vector<std::size_t> assignmentIndex(data.sessions.size(), data.sessions.size());
     while (!pending.empty()) {
-        const auto session = pending.top();
-        pending.pop();
+        const auto session = pending.pop();
         const auto& choices = options[session];
         const auto& meeting = data.sessions[session];
         auto intervals = choices.intervals;
         if (meeting.spreadAcrossWeek) {
-            std::array<bool, 5> usedDays{};
+            std::array<bool, weekDays> usedDays{};
             for (const auto neighbor : conflicts[session]) {
                 const auto& other = data.sessions[neighbor];
                 const auto assigned = assignmentIndex[neighbor];
@@ -177,7 +179,7 @@ Schedule scheduleGreedy(const Dataset& data) {
                                                            [&](std::size_t neighbor) {
                 const auto assigned = assignmentIndex[neighbor];
                 return assigned != data.sessions.size() &&
-                       overlaps(result.assignments[assigned].interval, interval);
+                       intervalsOverlap(result.assignments[assigned].interval, interval);
             });
             if (sharedResourceBooked) {
                 continue;
@@ -188,7 +190,7 @@ Schedule scheduleGreedy(const Dataset& data) {
                 const auto& bookings = roomBookings[room];
                 return roomIsOpen(room, interval) &&
                        std::none_of(bookings.begin(), bookings.end(), [&](const Interval& booking) {
-                    return overlaps(booking, interval);
+                    return intervalsOverlap(booking, interval);
                 });
             });
             if (freeRoom != choices.rooms.end()) {
@@ -211,6 +213,358 @@ Schedule scheduleGreedy(const Dataset& data) {
         return data.sessions[left.session].id < data.sessions[right.session].id;
     });
     return result;
+}
+
+namespace {
+
+using Index = std::size_t;
+constexpr Index none = static_cast<Index>(-1);
+
+struct Choice {
+    Index slot;
+    std::vector<Index> rooms;
+};
+
+struct Placement {
+    Index slot = none;
+    Index room = none;
+};
+
+// Precompute static domains, O(N(TW + TR + RE)) plus availability-window scans.
+// Domains retain only starts that can fit the entire meeting and a suitable room.
+struct Domains {
+    const Dataset& data;
+    std::vector<Time> starts;
+    std::vector<std::vector<Choice>> choices;
+    std::vector<std::string> rejected;
+    ConflictGraph graph;
+    ChainedTable<std::vector<Index>> courses;
+
+    explicit Domains(const Dataset& input)
+        : data(input), starts(data.starts), choices(data.sessions.size()),
+          rejected(data.sessions.size()), graph(buildConflicts(data.sessions)) {
+        std::sort(starts.begin(), starts.end(), earlier);
+        ChainedTable<std::vector<Interval>> faculty;
+        std::vector<std::string> facultyIds;
+        for (const auto& window : data.facultyWindows) {
+            if (!faculty.find(window.faculty)) facultyIds.push_back(window.faculty);
+            faculty[window.faculty].push_back(window.interval);
+        }
+        for (const auto& id : facultyIds) mergeAvailability(faculty[id]);
+        std::vector<std::vector<Interval>> rooms(data.rooms.size()), closures(data.rooms.size());
+        for (const auto& window : data.roomWindows) rooms.at(window.room).push_back(window.interval);
+        for (const auto& closure : data.closures) closures.at(closure.room).push_back(closure.interval);
+        for (auto& windows : rooms) mergeAvailability(windows);
+        std::vector<Interval> periods;
+        for (const auto start : starts) periods.push_back({start, std::min(1440, start.minute + periodMinutes)});
+        mergeAvailability(periods);
+        std::vector<Index> sortedRooms(data.rooms.size());
+        std::iota(sortedRooms.begin(), sortedRooms.end(), 0);
+        std::stable_sort(sortedRooms.begin(), sortedRooms.end(), [&](Index a, Index b) {
+            return data.rooms[a].capacity < data.rooms[b].capacity;
+        });
+        Index pairs = 0;
+        for (Index i = 0; i < data.sessions.size(); ++i) {
+            const auto& session = data.sessions[i];
+            courses[session.course].push_back(i);
+            std::vector<Index> compatible;
+            bool typeExists = false;
+            int maxCapacity = 0;
+            for (Index room : sortedRooms) {
+                const auto& candidate = data.rooms[room];
+                if (candidate.type != session.roomType) continue;
+                typeExists = true;
+                maxCapacity = std::max(maxCapacity, candidate.capacity);
+                if (fitsRoom(candidate, session)) compatible.push_back(room);
+            }
+            if (compatible.empty()) {
+                rejected[i] = !typeExists ? "No " + session.roomType + " room exists" :
+                    session.enrollment > maxCapacity ? "Enrollment exceeds the largest " + session.roomType + " capacity" :
+                    "No room of the required type and capacity has all required equipment";
+                continue;
+            }
+            const auto* windows = faculty.find(session.faculty);
+            bool timeExists = false;
+            for (Index slot = 0; windows && slot < starts.size(); ++slot) {
+                const auto interval = at(i, slot);
+                if (!contains(periods, interval) || !contains(*windows, interval)) continue;
+                timeExists = true;
+                Choice choice{slot, {}};
+                for (Index room : compatible) {
+                    if (!rooms[room].empty() && !contains(rooms[room], interval)) continue;
+                    if (std::any_of(closures[room].begin(), closures[room].end(), [&](const Interval& closure) {
+                        return intervalsOverlap(closure, interval);
+                    })) continue;
+                    if (++pairs > 3000000) throw std::runtime_error("Too many feasible room and period combinations");
+                    choice.rooms.push_back(room);
+                }
+                if (!choice.rooms.empty()) choices[i].push_back(std::move(choice));
+            }
+            if (choices[i].empty()) rejected[i] = timeExists ? "No suitable room is open for an eligible period" :
+                "No continuous period fits the session duration and faculty availability";
+        }
+    }
+
+    Interval at(Index session, Index slot) const {
+        const auto start = starts[slot];
+        return {start, start.minute + data.sessions[session].duration};
+    }
+
+    std::vector<Index> order(Index session, const std::vector<Index>& colors) const {
+        std::array<bool, weekDays> used{};
+        const auto& meeting = data.sessions[session];
+        if (meeting.spreadAcrossWeek) {
+            for (Index other : *courses.find(meeting.course)) {
+                const auto& peer = data.sessions[other];
+                if (colors[other] != none && peer.group == meeting.group && peer.roomType == meeting.roomType) {
+                    used[starts[colors[other]].day] = true;
+                }
+            }
+        }
+        std::vector<Index> order;
+        for (bool alreadyUsed : {false, true}) {
+            for (Index i = 0; i < choices[session].size(); ++i) {
+                if (used[starts[choices[session][i].slot].day] == alreadyUsed) order.push_back(i);
+            }
+        }
+        return order;
+    }
+};
+
+// Hash-indexed calendars look only at bookings for the requested room, faculty
+// and group. Lookup is expected O(1), interval checks are O(resource bookings).
+class Bookings {
+    const Domains& domains_;
+    ChainedTable<std::vector<Index>> room_, faculty_, group_;
+
+public:
+    std::vector<Placement> entries;
+
+    explicit Bookings(const Domains& domains) : domains_(domains), entries(domains.data.sessions.size()) {}
+
+    std::vector<Index> blockers(Index session, Placement choice) const {
+        const auto& meeting = domains_.data.sessions[session];
+        const auto interval = domains_.at(session, choice.slot);
+        std::vector<Index> result;
+        for (const auto* calendar : {room_.find(domains_.data.rooms[choice.room].id),
+                                    faculty_.find(meeting.faculty), group_.find(meeting.group)}) {
+            if (!calendar) continue;
+            for (Index booked : *calendar) {
+                if (intervalsOverlap(interval, domains_.at(booked, entries[booked].slot)) &&
+                    std::find(result.begin(), result.end(), booked) == result.end()) result.push_back(booked);
+            }
+        }
+        return result;
+    }
+
+    void add(Index session, Placement choice) {
+        const auto& meeting = domains_.data.sessions[session];
+        entries[session] = choice;
+        room_[domains_.data.rooms[choice.room].id].push_back(session);
+        faculty_[meeting.faculty].push_back(session);
+        group_[meeting.group].push_back(session);
+    }
+
+    void remove(Index session) {
+        const auto& meeting = domains_.data.sessions[session];
+        for (auto* calendar : {&room_[domains_.data.rooms[entries[session].room].id],
+                               &faculty_[meeting.faculty], &group_[meeting.group]}) {
+            const auto found = std::find(calendar->begin(), calendar->end(), session);
+            *found = calendar->back();
+            calendar->pop_back();
+        }
+        entries[session] = {};
+    }
+};
+
+// DSATUR colors the most saturated vertex next, breaking ties by degree and
+// domain size. Distinct neighbor colors are updated in O(E) expected total.
+// Vertex selection costs O(N²); checking candidate intervals costs O(TE).
+std::vector<Index> color(const Domains& domains) {
+    const auto n = domains.choices.size();
+    std::vector<Index> colors(n, none), pressure(domains.starts.size());
+    std::vector<bool> visited(n, false);
+    std::vector<std::unordered_set<Index>> saturation(n);
+    for (;;) {
+        Index next = none;
+        for (Index i = 0; i < n; ++i) {
+            if (visited[i] || domains.choices[i].empty()) continue;
+            const auto rank = [&](Index vertex) {
+                return std::make_tuple(saturation[vertex].size(), domains.graph[vertex].size(),
+                                       domains.starts.size() - domains.choices[vertex].size());
+            };
+            if (next == none || rank(i) > rank(next)) next = i;
+        }
+        if (next == none) break;
+        visited[next] = true;
+        Index best = none;
+        double bestPressure = 1.0;
+        for (Index index : domains.order(next, colors)) {
+            const auto& choice = domains.choices[next][index];
+            const auto interval = domains.at(next, choice.slot);
+            const auto& neighbors = domains.graph[next];
+            if (std::any_of(neighbors.begin(), neighbors.end(), [&](Index other) {
+                return colors[other] != none && intervalsOverlap(interval, domains.at(other, colors[other]));
+            })) continue;
+            const auto ratio = static_cast<double>(pressure[choice.slot]) / choice.rooms.size();
+            if (best == none || (bestPressure >= 1.0 && ratio < bestPressure)) {
+                best = choice.slot;
+                bestPressure = ratio;
+            }
+            if (bestPressure == 0.0) break;
+        }
+        if (best != none) {
+            colors[next] = best;
+            ++pressure[best];
+            for (Index neighbor : domains.graph[next]) saturation[neighbor].insert(best);
+        }
+    }
+    return colors;
+}
+
+const Choice* fixedChoice(const std::vector<Choice>& choices, Index slot) {
+    const auto found = std::lower_bound(choices.begin(), choices.end(), slot,
+                                       [](const Choice& choice, Index key) { return choice.slot < key; });
+    return (found == choices.end() || found->slot != slot) ? nullptr : &*found;
+}
+
+// First-fit scans static pairs once, with one indexed booking check per pair.
+std::vector<Placement> firstFit(const Domains& domains, const std::vector<Index>* colors) {
+    Bookings bookings(domains);
+    auto place = [&](Index session, const Choice& choice) {
+        const auto found = std::find_if(choice.rooms.begin(), choice.rooms.end(), [&](Index room) {
+            return bookings.blockers(session, {choice.slot, room}).empty();
+        });
+        if (found == choice.rooms.end()) return false;
+        bookings.add(session, {choice.slot, *found});
+        return true;
+    };
+    for (Index i = 0; i < domains.choices.size(); ++i) {
+        if (colors) {
+            if (const auto* choice = fixedChoice(domains.choices[i], (*colors)[i])) place(i, *choice);
+        } else {
+            for (const auto& choice : domains.choices[i]) if (place(i, choice)) break;
+        }
+    }
+    return bookings.entries;
+}
+
+// Fix the coloring and use MRV to choose the next meeting. Every node recomputes
+// live room domains and ranks them with a binary heap in O(N log N + NRB),
+// where B is calendar scan cost. Search is exponential, bounded by a node budget.
+class RoomSearch {
+    Bookings bookings_;
+    std::vector<const Choice*> pending_;
+    Index nodes_ = 0;
+    static constexpr Index budget = 6000;
+    Index bestCount_ = 0;
+
+    void visit(Index placed, Index remaining) {
+        if (placed + remaining <= bestCount_) return;
+        if (nodes_ >= budget) { limited = true; return; }
+        ++nodes_;
+        if (placed > bestCount_) { bestCount_ = placed; best = bookings_.entries; }
+        if (remaining == 0) return;
+        using Rank = std::pair<Index, Index>;
+        const auto higher = [](const Rank& left, const Rank& right) { return left < right; };
+        BinaryHeap<Rank, decltype(higher)> heap(higher);
+        std::vector<std::vector<Index>> free(pending_.size());
+        for (Index i = 0; i < pending_.size(); ++i) {
+            if (!pending_[i]) continue;
+            for (Index room : pending_[i]->rooms) {
+                if (bookings_.blockers(i, {pending_[i]->slot, room}).empty()) free[i].push_back(room);
+            }
+            heap.push({free[i].size(), i});
+        }
+        const auto session = heap.pop().second;
+        const auto* choice = pending_[session];
+        pending_[session] = nullptr;
+        for (Index room : free[session]) {
+            bookings_.add(session, {choice->slot, room});
+            visit(placed + 1, remaining - 1);
+            bookings_.remove(session);
+            if (limited || bestCount_ >= placed + remaining) break;
+        }
+        if (!limited) visit(placed, remaining - 1);
+        pending_[session] = choice;
+    }
+
+public:
+    std::vector<Placement> best;
+    bool limited = false;
+
+    RoomSearch(const Domains& domains, const std::vector<Index>& colors)
+        : bookings_(domains), pending_(colors.size()), best(firstFit(domains, &colors)) {
+        Index eligible = 0;
+        for (Index i = 0; i < colors.size(); ++i) {
+            pending_[i] = fixedChoice(domains.choices[i], colors[i]);
+            eligible += pending_[i] != nullptr;
+            bestCount_ += best[i].room != none;
+        }
+        visit(0, eligible);
+    }
+};
+
+Schedule collect(const Domains& domains, const std::vector<Placement>& entries,
+                 const std::vector<Index>* colors = nullptr) {
+    Schedule result;
+    for (Index i = 0; i < entries.size(); ++i) {
+        const auto entry = entries[i];
+        if (entry.room != none) {
+            result.assignments.push_back({i, entry.room, domains.at(i, entry.slot)});
+        } else {
+            const auto& reason = domains.rejected[i];
+            result.unassigned.push_back({i, !reason.empty() ? reason : colors && (*colors)[i] == none ?
+                    "No conflict-free period found by graph coloring" : "All eligible assignments conflict with existing bookings"});
+        }
+    }
+    std::sort(result.assignments.begin(), result.assignments.end(), [](const Assignment& a, const Assignment& b) {
+        return std::tie(a.interval.start.day, a.interval.start.minute, a.room, a.session) <
+               std::tie(b.interval.start.day, b.interval.start.minute, b.room, b.session);
+    });
+    return result;
+}
+
+} // namespace
+
+Schedule plan(const Dataset& data, Strategy strategy) {
+    const Domains domains(data);
+    if (strategy == Strategy::FirstFit) return collect(domains, firstFit(domains, nullptr));
+    const auto colors = color(domains);
+    if (strategy == Strategy::ColoringGreedy) return collect(domains, firstFit(domains, &colors), &colors);
+    const RoomSearch search(domains, colors);
+    auto result = collect(domains, search.best, &colors);
+    result.searchLimited = search.limited;
+    return result;
+}
+
+// Group by resource and sweep sorted half-open intervals. O(N log N + K),
+// where K counts overlaps reported per resource; a pair can share several resources.
+std::vector<Conflict> auditConflicts(const Dataset& data, const Schedule& schedule) {
+    std::vector<Conflict> conflicts;
+    for (const std::string resource : {"Room", "Faculty", "Group"}) {
+        ChainedTable<std::vector<const Assignment*>> calendars;
+        std::vector<std::string> keys;
+        for (const auto& entry : schedule.assignments) {
+            const auto& session = data.sessions[entry.session];
+            const auto& key = resource == "Room" ? data.rooms[entry.room].id :
+                              resource == "Faculty" ? session.faculty : session.group;
+            if (!calendars.find(key)) keys.push_back(key);
+            calendars[key].push_back(&entry);
+        }
+        for (const auto& key : keys) {
+            auto& calendar = calendars[key];
+            std::sort(calendar.begin(), calendar.end(), [](const Assignment* a, const Assignment* b) {
+                return earlier(a->interval.start, b->interval.start);
+            });
+            for (Index i = 0; i < calendar.size(); ++i) {
+                for (Index j = i + 1; j < calendar.size() && intervalsOverlap(calendar[i]->interval, calendar[j]->interval); ++j) {
+                    conflicts.push_back({calendar[i]->session, calendar[j]->session, resource + " " + key});
+                }
+            }
+        }
+    }
+    return conflicts;
 }
 
 } // namespace roomsync

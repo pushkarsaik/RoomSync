@@ -1,4 +1,5 @@
 #include "roomsync.hpp"
+#include "structures.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,7 +13,7 @@
 namespace roomsync {
 namespace {
 
-constexpr std::array<const char*, 5> days{{"Mon", "Tue", "Wed", "Thu", "Fri"}};
+constexpr std::array<const char*, weekDays> days{{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}};
 
 std::string trim(const std::string& value) {
     const auto start = value.find_first_not_of(" \t\r");
@@ -227,7 +228,7 @@ Dataset loadWorkbookTables(std::istream& input) {
     };
 
     Dataset data;
-    std::unordered_map<std::string, std::size_t> rooms;
+    ChainedTable<std::size_t> rooms;
     struct Section {
         std::string id;
         std::string semester;
@@ -239,9 +240,10 @@ Dataset loadWorkbookTables(std::istream& input) {
     std::unordered_set<std::string> coveredSections;
     read("Rooms", roomsHeader, [&](const auto& row) {
         const auto room = readRoom(row);
-        if (!rooms.emplace(room.id, data.rooms.size()).second) {
+        if (rooms.find(room.id)) {
             throw std::runtime_error("Duplicate room ID '" + room.id + "'");
         }
+        rooms[room.id] = data.rooms.size();
         data.rooms.push_back(room);
     });
     read("Sections", "id,semester,enrollment", [&](const auto& row) {
@@ -286,11 +288,11 @@ Dataset loadWorkbookTables(std::istream& input) {
     });
     if (tables.count("Room Availability") != 0) {
         read("Room Availability", "room,day,start,end", [&](const auto& row) {
-            const auto room = rooms.find(row[0]);
-            if (room == rooms.end()) {
+            const auto* room = rooms.find(row[0]);
+            if (!room) {
                 throw std::runtime_error("Unknown room '" + row[0] + "'");
             }
-            data.roomWindows.push_back({room->second, availability(row)});
+            data.roomWindows.push_back({*room, availability(row)});
         });
     }
     if (data.rooms.empty() || sections.empty() || data.starts.empty()) {
@@ -306,6 +308,15 @@ Dataset loadWorkbookTables(std::istream& input) {
 
 const char* dayName(int day) {
     return days.at(day);
+}
+
+RoomWindow parseClosure(const Dataset& data, const std::string& room, const std::string& day,
+                        const std::string& start, const std::string& end) {
+    const auto found = std::find_if(data.rooms.begin(), data.rooms.end(), [&](const Room& entry) {
+        return entry.id == room;
+    });
+    if (found == data.rooms.end()) throw std::runtime_error("Unknown room '" + room + "'");
+    return {static_cast<std::size_t>(found - data.rooms.begin()), availability({room, day, start, end})};
 }
 
 std::string formatTime(int minute) {
