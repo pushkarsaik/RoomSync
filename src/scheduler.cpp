@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
@@ -525,6 +526,92 @@ Schedule collect(const Domains& domains, const std::vector<Placement>& entries,
     return result;
 }
 
+// Repair a FIFO of displaced meetings. Try zero, one, then two collateral moves.
+// Each node scans indexed candidate pairs for its queue head. Search is exponential
+// in the affected meetings and is bounded to 5,000 nodes per collateral tier.
+class RepairSearch {
+    const Domains& domains_;
+    Bookings bookings_;
+    std::deque<Index> pending_;
+    std::vector<bool> queued_;
+    const std::vector<bool>& affected_;
+    const std::vector<Placement>& original_;
+    Index affectedCount_ = 0;
+    Index nodes_ = 0;
+    Index limit_ = 0;
+    bool cutoff_ = false;
+    std::tuple<Index, Index, Index> bestCost_;
+
+    void visit(Index dropped, Index collateral, Index timeChanges) {
+        const auto cost = std::make_tuple(dropped, collateral, timeChanges);
+        if (cost >= bestCost_) return;
+        if (nodes_ >= 5000) { cutoff_ = true; return; }
+        ++nodes_;
+        if (pending_.empty()) {
+            bestCost_ = cost;
+            best = bookings_.entries;
+            return;
+        }
+        const Index session = pending_.front();
+        pending_.pop_front();
+        for (bool differentTime : {false, true}) {
+            for (const auto& choice : domains_.choices[session]) {
+                if ((choice.slot != original_[session].slot) != differentTime) continue;
+                if (cutoff_ || std::make_tuple(dropped, collateral, timeChanges + differentTime) >= bestCost_) break;
+                for (Index room : choice.rooms) {
+                    const Placement target{choice.slot, room};
+                    const auto blockers = bookings_.blockers(session, target);
+                    if (collateral + blockers.size() > limit_ ||
+                        std::any_of(blockers.begin(), blockers.end(), [&](Index other) { return queued_[other]; })) continue;
+                    std::vector<Placement> previous;
+                    for (Index other : blockers) {
+                        previous.push_back(bookings_.entries[other]);
+                        bookings_.remove(other);
+                        pending_.push_back(other);
+                        queued_[other] = true;
+                    }
+                    bookings_.add(session, target);
+                    visit(dropped, collateral + blockers.size(), timeChanges + differentTime);
+                    bookings_.remove(session);
+                    for (Index i = blockers.size(); i > 0; --i) {
+                        const auto other = blockers[i - 1];
+                        pending_.pop_back();
+                        queued_[other] = false;
+                        bookings_.add(other, previous[i - 1]);
+                    }
+                    if (cutoff_ || cost >= bestCost_) break;
+                }
+            }
+        }
+        if (affected_[session] && !cutoff_) visit(dropped + 1, collateral, timeChanges);
+        pending_.push_front(session);
+    }
+
+public:
+    std::vector<Placement> best;
+    bool limited = false;
+
+    RepairSearch(const Domains& domains, const std::vector<Placement>& original, const std::vector<bool>& affected)
+        : domains_(domains), bookings_(domains), queued_(affected), affected_(affected), original_(original) {
+        for (Index i = 0; i < original.size(); ++i) {
+            if (affected[i]) {
+                pending_.push_back(i);
+                ++affectedCount_;
+            } else if (original[i].room != none) {
+                bookings_.add(i, original[i]);
+            }
+        }
+        best = bookings_.entries;
+        bestCost_ = std::make_tuple(affectedCount_, 0, 0);
+        for (limit_ = 0; limit_ <= 2 && std::get<0>(bestCost_) != 0; ++limit_) {
+            nodes_ = 0;
+            cutoff_ = false;
+            visit(0, 0, 0);
+            limited = limited || cutoff_;
+        }
+    }
+};
+
 } // namespace
 
 Schedule plan(const Dataset& data, Strategy strategy) {
@@ -535,6 +622,44 @@ Schedule plan(const Dataset& data, Strategy strategy) {
     const RoomSearch search(domains, colors);
     auto result = collect(domains, search.best, &colors);
     result.searchLimited = search.limited;
+    return result;
+}
+
+Repair repairSchedule(const Dataset& data, const Schedule& before, RoomWindow closure) {
+    auto closed = data;
+    closed.closures.push_back(closure);
+    const Domains domains(closed);
+    std::vector<Placement> original(data.sessions.size());
+    std::vector<bool> affected(data.sessions.size());
+    for (const auto& entry : before.assignments) {
+        const auto start = entry.interval.start;
+        const auto found = std::lower_bound(domains.starts.begin(), domains.starts.end(), start, earlier);
+        if (found == domains.starts.end() || earlier(start, *found)) throw std::runtime_error("Existing booking starts outside the dataset");
+        original[entry.session] = {static_cast<Index>(found - domains.starts.begin()), entry.room};
+        affected[entry.session] = entry.room == closure.room && intervalsOverlap(entry.interval, closure.interval);
+    }
+    const RepairSearch search(domains, original, affected);
+    Repair result;
+    result.schedule = collect(domains, search.best);
+    result.schedule.searchLimited = search.limited;
+    for (auto& entry : result.schedule.unassigned) {
+        const auto old = std::find_if(before.unassigned.begin(), before.unassigned.end(), [&](const Unassigned& missing) {
+            return missing.session == entry.session;
+        });
+        if (old != before.unassigned.end()) entry.reason = old->reason;
+        else if (affected[entry.session]) entry.reason = "No way to restore this meeting within the room-closure repair search";
+    }
+    for (const auto& entry : before.assignments) {
+        const auto after = search.best[entry.session];
+        if (after.room == entry.room && after.slot == original[entry.session].slot) continue;
+        Change change{};
+        change.before = entry;
+        change.affected = affected[entry.session];
+        change.placed = after.room != none;
+        if (change.placed) change.after = {entry.session, after.room, domains.at(entry.session, after.slot)};
+        result.changes.push_back(change);
+        result.collateral += !change.affected;
+    }
     return result;
 }
 

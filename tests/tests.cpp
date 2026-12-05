@@ -57,6 +57,34 @@ int main() {
         const auto rejected = plan(data, Strategy::FirstFit);
         check(rejected.unassigned.size() == 2 && rejected.unassigned[0].reason.find("capacity") != std::string::npos &&
               rejected.unassigned[1].reason == "No lab room exists", "Ineligible requests lack matching reasons");
+
+        auto repairData = onePeriod();
+        repairData.rooms[1].equipment.insert("projector");
+        repairData.rooms.push_back({"C", "Overflow", "classroom", 55, {}});
+        const Schedule original{{{1, 0, {{5, 540}, 600}}, {0, 1, {{5, 540}, 600}}}, {}};
+        const auto closure = parseClosure(repairData, "A", "Sat", "09:00", "10:00");
+        const auto repaired = repairSchedule(repairData, original, closure);
+        check(repaired.schedule.assignments.size() == 2 && repaired.changes.size() == 2 && repaired.collateral == 1 &&
+              auditConflicts(repairData, repaired.schedule).empty(), "Repair did not relocate the single blocker");
+        repairData.starts.push_back({5, 600});
+        const auto timeMove = repairSchedule(repairData, original, closure);
+        check(timeMove.changes.size() == 1 && timeMove.collateral == 0 && timeMove.changes[0].after.interval.start.minute == 600,
+              "Repair moved an unaffected class when a free period existed");
+        repairData.closures.push_back(closure);
+        const auto usage = roomUsage(repairData, timeMove.schedule);
+        check(usage[0].available == 60 && usage[0].occupied == 60, "Utilization did not exclude the closure");
+
+        auto impossible = onePeriod();
+        const Schedule projector{{{1, 0, {{5, 540}, 600}}}, {{0, "Already unassigned"}}};
+        const auto failedRepair = repairSchedule(impossible, projector, closure);
+        check(failedRepair.schedule.assignments.empty() && failedRepair.changes.size() == 1 &&
+              !failedRepair.changes.front().placed && failedRepair.schedule.unassigned.front().reason == "Already unassigned",
+              "Infeasible repair did not report the lost placement");
+        check(makeDataset("small").sessions.size() == 10 && makeDataset("medium").sessions.size() == 50 &&
+              makeDataset("large").sessions.size() == 200, "Generator profile sizes are wrong");
+        for (const auto& row : compareStrategies(makeDataset("stress"))) {
+            check(row.placed == 1 && row.requested == 5 && row.conflicts == 0, "Stress case must remain partially infeasible");
+        }
         std::cout << "RoomSync unit tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

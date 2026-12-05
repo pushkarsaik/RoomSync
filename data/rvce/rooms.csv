@@ -1,0 +1,7 @@
+id,name,type,capacity,equipment
+C101,CSE Classroom 101,classroom,72,projector
+C102,CSE Classroom 102,classroom,76,projector
+C103,CSE Classroom 103,classroom,80,projector
+L104,CSE Lab 104,lab,66,computers
+L105,CSE Lab 105,lab,66,computers
+L106,CSE Lab 106,lab,66,computers

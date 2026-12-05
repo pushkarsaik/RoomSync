@@ -1,0 +1,6 @@
+id,course,faculty,group,enrollment,duration_minutes,room_type,equipment
+S1,Programming Lab,F01,G1,30,120,lab,computers
+S2,Programming Lab,F01,G2,30,120,lab,computers
+S3,Programming Lab,F01,G3,30,120,lab,computers
+S4,Programming Lab,F01,G4,30,120,lab,computers
+S5,Programming Lab,F01,G5,30,120,lab,computers

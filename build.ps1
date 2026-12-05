@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $options = @('-std=c++14', '-O2', '-Wall', '-Wextra', '-Wpedantic', '-Werror')
-    $core = @('src/input.cpp', 'src/scheduler.cpp')
+    $core = @('src/input.cpp', 'src/scheduler.cpp', 'src/datasets.cpp')
     & g++ @options src/main.cpp @core -o roomsync.exe
     if ($LASTEXITCODE -ne 0) { throw 'CLI build failed.' }
     & g++ @options src/server.cpp @core -o roomsync-web.exe -lws2_32

@@ -1,0 +1,37 @@
+id,course,faculty,group,enrollment,duration_minutes,room_type,equipment
+S1,Data Structures,F1,3A,44,60,classroom,projector
+S2,Data Structures,F2,3B,45,60,classroom,projector
+S3,Data Structures,F3,3C,46,60,classroom,projector
+S4,Data Structures,F1,3A,44,60,classroom,projector
+S5,Data Structures,F2,3B,45,60,classroom,projector
+S6,Data Structures,F3,3C,46,60,classroom,projector
+S7,Discrete Mathematics,F4,3A,44,60,classroom,projector
+S8,Discrete Mathematics,F5,3B,45,60,classroom,projector
+S9,Discrete Mathematics,F6,3C,46,60,classroom,projector
+S10,Discrete Mathematics,F4,3A,44,120,lab,computers
+S11,Discrete Mathematics,F5,3B,45,120,lab,computers
+S12,Discrete Mathematics,F6,3C,46,120,lab,computers
+S13,Digital Design,F7,3A,44,60,classroom,projector
+S14,Digital Design,F8,3B,45,60,classroom,projector
+S15,Digital Design,F9,3C,46,60,classroom,projector
+S16,Digital Design,F7,3A,44,60,classroom,projector
+S17,Digital Design,F8,3B,45,60,classroom,projector
+S18,Digital Design,F9,3C,46,60,classroom,projector
+S19,Computer Organization,F1,3A,44,60,classroom,projector
+S20,Computer Organization,F2,3B,45,60,classroom,projector
+S21,Computer Organization,F3,3C,46,60,classroom,projector
+S22,Computer Organization,F1,3A,44,120,lab,computers
+S23,Computer Organization,F2,3B,45,120,lab,computers
+S24,Computer Organization,F3,3C,46,120,lab,computers
+S25,Object-Oriented Programming,F4,3A,44,60,classroom,projector
+S26,Object-Oriented Programming,F5,3B,45,60,classroom,projector
+S27,Object-Oriented Programming,F6,3C,46,60,classroom,projector
+S28,Object-Oriented Programming,F4,3A,44,60,classroom,projector
+S29,Object-Oriented Programming,F5,3B,45,60,classroom,projector
+S30,Object-Oriented Programming,F6,3C,46,60,classroom,projector
+S31,Probability,F7,3A,44,60,classroom,projector
+S32,Probability,F8,3B,45,60,classroom,projector
+S33,Probability,F9,3C,46,60,classroom,projector
+S34,Probability,F7,3A,44,120,lab,computers
+S35,Probability,F8,3B,45,120,lab,computers
+S36,Probability,F9,3C,46,120,lab,computers

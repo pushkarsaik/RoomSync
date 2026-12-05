@@ -86,6 +86,34 @@ struct Conflict {
     std::string resource;
 };
 
+struct Change {
+    Assignment before;
+    Assignment after;
+    bool placed;
+    bool affected;
+};
+
+struct Repair {
+    Schedule schedule;
+    std::vector<Change> changes;
+    std::size_t collateral = 0;
+};
+
+struct RoomUsage {
+    int occupied = 0;
+    int available = 0;
+};
+
+struct Measurement {
+    Strategy strategy;
+    double milliseconds;
+    std::size_t placed;
+    std::size_t requested;
+    double utilization;
+    std::size_t conflicts;
+    bool limited;
+};
+
 Dataset loadDataset(const std::string& directory);
 Dataset loadWorkbookTables(std::istream& input);
 Schedule scheduleGreedy(const Dataset& data);
@@ -94,6 +122,12 @@ bool intervalsOverlap(const Interval& first, const Interval& second);
 std::vector<Conflict> auditConflicts(const Dataset& data, const Schedule& schedule);
 RoomWindow parseClosure(const Dataset& data, const std::string& room, const std::string& day,
                         const std::string& start, const std::string& end);
+Repair repairSchedule(const Dataset& data, const Schedule& before, RoomWindow closure);
+std::vector<RoomUsage> roomUsage(const Dataset& data, const Schedule& schedule);
+std::vector<Measurement> compareStrategies(const Dataset& data, int iterations = 1);
+const char* strategyName(Strategy strategy);
+Dataset makeDataset(const std::string& profile);
+void saveDataset(const Dataset& data, const std::string& directory);
 std::string formatInterval(const Interval& interval);
 const char* dayName(int day);
 std::string formatTime(int minute);
