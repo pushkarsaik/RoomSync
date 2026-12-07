@@ -1,5 +1,6 @@
 import { encodeTables, readWorkbook, schema } from "./workbook.js";
 import { resetLab } from "./lab.js";
+import { exportDataset, readDataset, saveFile } from "./data.js";
 
 const get = (id) => document.getElementById(id);
 const form = get("upload");
@@ -74,6 +75,7 @@ async function request(path, payload, message, fresh = false) {
     const missing = timetable.unassigned.length;
     get("totals").textContent = `${count} of ${count + missing} sessions scheduled · ${missing} unassigned · ${timetable.conflicts.length} conflicts`;
     get("results").hidden = false;
+    get("data-export").hidden = false;
     status.textContent = !payload ? "Current timetable loaded."
       : path === "/api/move" ? "Class moved."
       : path === "/api/closure" ? "Room closure applied." : "Timetable generated.";
@@ -428,13 +430,8 @@ function download() {
   const rows = visibleAssignments().map((row) => [row.day, row.start, row.end, row.course, typeName(row.type), row.section, row.room, row.roomName, row.faculty]);
   rows.unshift(["Day", "Start", "End", "Course", "Type", "Section", "Room ID", "Room", "Faculty"]);
   const contents = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
-  const url = URL.createObjectURL(new Blob(["\ufeff", contents], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
   const selection = (filter.value || "all").replace(/[^\w.-]/g, "-");
-  link.href = url;
-  link.download = `roomsync-${view.value}-${selection}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFile(`roomsync-${view.value}-${selection}.csv`, "\ufeff" + contents, "text/csv;charset=utf-8");
 }
 
 form.addEventListener("submit", (event) => {
@@ -450,6 +447,22 @@ get("load-dataset").addEventListener("submit", (event) => {
 get("generator").addEventListener("submit", (event) => {
   event.preventDefault();
   request("/api/generate", () => `${get("difficulty").value}\t${get("seed").value}`, "Generating seeded data…", true);
+});
+get("data-import").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const files = [...get("dataset-files").files];
+  if (files.length) request("/api/import", () => readDataset(files), "Importing the dataset…", true);
+});
+get("data-export").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await exportDataset(get("dataset-export-type").value);
+    status.removeAttribute("data-error");
+    status.textContent = "Dataset export ready.";
+  } catch (error) {
+    status.dataset.error = "";
+    status.textContent = error.message;
+  }
 });
 get("run-all").addEventListener("click", async (event) => {
   const button = event.currentTarget;
@@ -489,6 +502,7 @@ get("closure-form").addEventListener("submit", (event) => {
 view.addEventListener("change", () => setFilters());
 filter.addEventListener("change", showTimetable);
 get("export").addEventListener("click", download);
+get("print").addEventListener("click", () => window.print());
 get("grid-day").addEventListener("change", renderRoomGrid);
 get("grid-rooms").addEventListener("change", () => { renderRoomGrid(); showHeatmap(); });
 get("room-grid").addEventListener("dragover", (event) => {

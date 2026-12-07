@@ -14,7 +14,7 @@
     <h1>Weekly timetable</h1>
     <p class="intro">Schedule classrooms and labs, then repair the timetable when a room becomes unavailable.</p>
     <section class="panel dataset" aria-labelledby="dataset-heading">
-      <h2 id="dataset-heading">Load a dataset</h2>
+      <h2 id="dataset-heading">Data Manager</h2>
       <form id="upload" class="upload">
       <div>
         <label for="workbook">Excel workbook</label>
@@ -35,6 +35,19 @@
         <div><label for="seed">Seed</label><input id="seed" type="number" value="42" min="0" max="4294967295" required></div>
         <button type="submit">Generate seeded data</button>
       </form>
+      <form id="data-import" class="upload presets">
+        <div><label for="dataset-files">Import a dataset</label><input id="dataset-files" type="file" accept=".csv,.json" multiple required aria-describedby="data-hint">
+          <p id="data-hint" class="hint">Choose one RoomSync JSON export or rooms.csv, sessions.csv, slots.csv and faculty.csv together.</p></div>
+        <button type="submit">Import dataset</button>
+      </form>
+      <form id="data-export" class="upload presets" hidden>
+        <div><label for="dataset-export-type">Export a dataset</label><select id="dataset-export-type">
+          <option value="json">Full dataset (JSON)</option><option value="rooms">Rooms (CSV)</option><option value="sessions">Courses and sessions (CSV)</option>
+          <option value="slots">Slots (CSV)</option><option value="faculty">Faculty (CSV)</option>
+          <option value="room-availability">Room availability (CSV)</option><option value="closures">Closures (CSV)</option>
+        </select></div>
+        <button type="submit">Download dataset</button>
+      </form>
     </section>
     <p id="status" role="status" aria-live="polite" class="status"></p>
 
@@ -48,7 +61,7 @@
     <section id="results" hidden aria-labelledby="results-heading">
       <div class="result-heading">
         <div><h2 id="results-heading">Generated timetable</h2><p id="totals" class="hint"></p></div>
-        <button id="export" type="button">Download current view</button>
+        <div class="actions"><button id="export" type="button">Download current view</button><button id="print" type="button">Print timetable</button></div>
       </div>
       <div class="panel">
         <div class="filters">

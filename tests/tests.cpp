@@ -2,6 +2,7 @@
 #include "structures.hpp"
 
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 using namespace roomsync;
@@ -37,6 +38,18 @@ int main() {
         check(intervalsOverlap({{0, 540}, 600}, {{0, 570}, 630}), "Overlap missed");
         check(!intervalsOverlap({{0, 540}, 600}, {{0, 600}, 660}), "Adjacent periods overlap");
         check(!intervalsOverlap({{0, 540}, 600}, {{1, 540}, 600}), "Different days overlap");
+        std::istringstream portable(
+            "rooms\nid,name,type,capacity,equipment\nL1\tLab, East\tlab\t35\tpc\f"
+            "sessions\nid,course,faculty,group,enrollment,duration_minutes,room_type,equipment,spread_across_week\n"
+            "S1\tProgramming\tF1\t3A\t32\t60\tlab\tpc\t1\f"
+            "slots\nday,start\nMon\t09:00\nMon\t10:00\f"
+            "faculty\nfaculty,day,start,end\nF1\tMon\t09:00\t11:00\f"
+            "closures\nroom,day,start,end\nL1\tMon\t09:00\t10:00");
+        const auto imported = loadPortableTables(portable);
+        const auto importedSchedule = plan(imported, Strategy::FirstFit);
+        check(imported.rooms[0].name == "Lab, East" && imported.sessions[0].spreadAcrossWeek &&
+              importedSchedule.assignments.size() == 1 && importedSchedule.assignments[0].interval.start.minute == 600,
+              "Dataset import lost a quoted value, spread preference or closure");
         auto data = onePeriod();
         check(plan(data, Strategy::FirstFit).assignments.size() == 1, "First-fit fixture failed");
         check(plan(data, Strategy::ColoringGreedy).assignments.size() == 2, "Heap greedy did not place the constrained class first");

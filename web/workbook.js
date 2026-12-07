@@ -178,14 +178,14 @@ export async function readWorkbook(file) {
   return result;
 }
 
-export function encodeTables(tables) {
+export function encodeTables(tables, headers = schema) {
   const body = Object.entries(tables).map(([name, rows]) => {
     const data = rows.map((row) => row.map((value) => {
       const text = String(value);
       if (/[\x00-\x1f\x7f]/u.test(text)) throw new Error(`${name} contains a line break, tab, or other unsupported character.`);
       return text;
     }).join("\t")).join("\n");
-    return `${name}\n${schema[name].join(",")}\n${data}`;
+    return `${name}\n${headers[name].join(",")}\n${data}`;
   }).join("\f");
   if (encoder.encode(body).length > tableLimit) {
     throw new Error("Workbook tables exceed the 1 MB upload limit.");

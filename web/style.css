@@ -8,6 +8,7 @@
   --accent: #2354c5;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; min-width: 18rem; }
 .shell { width: min(92rem, calc(100% - 3rem)); margin-inline: auto; }
 .topbar { background: #14233d; color: white; }
@@ -118,4 +119,16 @@ tbody tr:nth-child(even) { background: #fafbfe; }
   .shell { width: calc(100% - 1.5rem); }
   dl { grid-template-columns: 1fr; }
   dd:not(:last-child) { margin-bottom: .4rem; }
+}
+@media print {
+  @page { size: landscape; margin: 10mm; }
+  body, main { color: black; background: white; }
+  .shell { width: 100%; }
+  .topbar, main > :not(h1, #results), #results > :not(.result-heading, .panel),
+  #results > .issues, #results .actions, #results .filters { display: none !important; }
+  main { padding: 0; }
+  #results { margin-top: .75rem; }
+  .week { min-width: 0; font-size: 9pt; }
+  .table-wrap { overflow: visible; }
+  .meeting { break-inside: avoid; }
 }

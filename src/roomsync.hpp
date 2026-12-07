@@ -142,6 +142,7 @@ struct Measurement {
 
 Dataset loadDataset(const std::string& directory);
 Dataset loadWorkbookTables(std::istream& input);
+Dataset loadPortableTables(std::istream& input);
 Schedule scheduleGreedy(const Dataset& data);
 Schedule plan(const Dataset& data, Strategy strategy, Trace* trace = nullptr);
 bool intervalsOverlap(const Interval& first, const Interval& second);

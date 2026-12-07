@@ -150,10 +150,19 @@ constexpr int largestCount = std::numeric_limits<int>::max();
 constexpr const char* roomsHeader = "id,name,type,capacity,equipment";
 constexpr const char* slotsHeader = "day,start";
 constexpr const char* facultyHeader = "faculty,day,start,end";
+constexpr const char* sessionsHeader = "id,course,faculty,group,enrollment,duration_minutes,room_type,equipment";
+constexpr const char* roomWindowsHeader = "room,day,start,end";
 
 Room readRoom(const std::vector<std::string>& row) {
     return {required(row[0], "Room ID"), required(row[1], "Room name"), roomType(row[2]),
             number(row[3], "capacity", 1, largestCount), equipment(row[4])};
+}
+
+Session readSession(const std::vector<std::string>& row) {
+    return {required(row[0], "Session ID"), required(row[1], "Course"),
+            required(row[2], "Faculty ID"), required(row[3], "Group ID"),
+            number(row[4], "enrollment", 1, largestCount), number(row[5], "duration", 1, 1440),
+            roomType(row[6]), equipment(row[7])};
 }
 
 void addStart(Dataset& data, std::unordered_set<int>& starts, const std::vector<std::string>& row) {
@@ -173,6 +182,33 @@ Interval availability(const std::vector<std::string>& row) {
     return {start, end};
 }
 
+class InputTables {
+    std::unordered_map<std::string, std::string> tables_;
+
+public:
+    explicit InputTables(std::istream& input) {
+        std::string table;
+        while (std::getline(input, table, '\f')) {
+            const auto divider = table.find('\n');
+            if (divider == std::string::npos ||
+                !tables_.emplace(table.substr(0, divider), table.substr(divider + 1)).second) {
+                throw std::runtime_error("Invalid or duplicate dataset table");
+            }
+        }
+    }
+
+    template<class ReadRow>
+    void read(const std::string& name, const std::string& header, ReadRow row, bool optional = false) const {
+        const auto found = tables_.find(name);
+        if (found == tables_.end()) {
+            if (optional) return;
+            throw std::runtime_error("Missing table: " + name);
+        }
+        std::istringstream stream(found->second);
+        readTable(stream, name, header, row, true);
+    }
+};
+
 } // namespace
 
 Dataset loadDataset(const std::string& directory) {
@@ -186,15 +222,10 @@ Dataset loadDataset(const std::string& directory) {
         requireUnique(roomIds, room.id);
         data.rooms.push_back(room);
     });
-    readTable(directory + "/sessions.csv",
-              "id,course,faculty,group,enrollment,duration_minutes,room_type,equipment",
-              [&](const auto& row) {
-        requireUnique(sessionIds, required(row[0], "Session ID"));
-        data.sessions.push_back({row[0], required(row[1], "Course"),
-                                 required(row[2], "Faculty ID"), required(row[3], "Group ID"),
-                                 number(row[4], "enrollment", 1, largestCount),
-                                 number(row[5], "duration", 1, 1440), roomType(row[6]),
-                                 equipment(row[7])});
+    readTable(directory + "/sessions.csv", sessionsHeader, [&](const auto& row) {
+        auto session = readSession(row);
+        requireUnique(sessionIds, session.id);
+        data.sessions.push_back(std::move(session));
     });
     readTable(directory + "/slots.csv", slotsHeader, [&](const auto& row) {
         addStart(data, starts, row);
@@ -209,23 +240,7 @@ Dataset loadDataset(const std::string& directory) {
 }
 
 Dataset loadWorkbookTables(std::istream& input) {
-    std::unordered_map<std::string, std::string> tables;
-    std::string table;
-    while (std::getline(input, table, '\f')) {
-        const auto divider = table.find('\n');
-        if (divider == std::string::npos || !tables.emplace(table.substr(0, divider),
-                                                           table.substr(divider + 1)).second) {
-            throw std::runtime_error("Invalid workbook table");
-        }
-    }
-    const auto read = [&](const std::string& name, const std::string& header, auto row) {
-        const auto found = tables.find(name);
-        if (found == tables.end()) {
-            throw std::runtime_error("Missing sheet: " + name);
-        }
-        std::istringstream stream(found->second);
-        readTable(stream, name, header, row, true);
-    };
+    const InputTables tables(input);
 
     Dataset data;
     ChainedTable<std::size_t> rooms;
@@ -238,7 +253,7 @@ Dataset loadWorkbookTables(std::istream& input) {
     std::unordered_set<std::string> sectionIds;
     std::unordered_set<int> starts;
     std::unordered_set<std::string> coveredSections;
-    read("Rooms", roomsHeader, [&](const auto& row) {
+    tables.read("Rooms", roomsHeader, [&](const auto& row) {
         const auto room = readRoom(row);
         if (rooms.find(room.id)) {
             throw std::runtime_error("Duplicate room ID '" + room.id + "'");
@@ -246,12 +261,12 @@ Dataset loadWorkbookTables(std::istream& input) {
         rooms[room.id] = data.rooms.size();
         data.rooms.push_back(room);
     });
-    read("Sections", "id,semester,enrollment", [&](const auto& row) {
+    tables.read("Sections", "id,semester,enrollment", [&](const auto& row) {
         requireUnique(sectionIds, required(row[0], "Section ID"));
         sections.push_back({row[0], required(row[1], "Semester"),
                             number(row[2], "enrollment", 1, largestCount)});
     });
-    read("Teaching Plan", "section,course,faculty,meetings_per_week,duration_minutes,room_type,equipment",
+    tables.read("Teaching Plan", "section,course,faculty,meetings_per_week,duration_minutes,room_type,equipment",
          [&](const auto& row) {
         const auto selector = required(row[0], "Section or semester");
         const auto course = required(row[1], "Course");
@@ -282,19 +297,15 @@ Dataset loadWorkbookTables(std::istream& input) {
             throw std::runtime_error("Unknown section or semester '" + selector + "'");
         }
     });
-    read("Slots", slotsHeader, [&](const auto& row) { addStart(data, starts, row); });
-    read("Faculty", facultyHeader, [&](const auto& row) {
+    tables.read("Slots", slotsHeader, [&](const auto& row) { addStart(data, starts, row); });
+    tables.read("Faculty", facultyHeader, [&](const auto& row) {
         data.facultyWindows.push_back({required(row[0], "Faculty ID"), availability(row)});
     });
-    if (tables.count("Room Availability") != 0) {
-        read("Room Availability", "room,day,start,end", [&](const auto& row) {
-            const auto* room = rooms.find(row[0]);
-            if (!room) {
-                throw std::runtime_error("Unknown room '" + row[0] + "'");
-            }
-            data.roomWindows.push_back({*room, availability(row)});
-        });
-    }
+    tables.read("Room Availability", roomWindowsHeader, [&](const auto& row) {
+        const auto* room = rooms.find(row[0]);
+        if (!room) throw std::runtime_error("Unknown room '" + row[0] + "'");
+        data.roomWindows.push_back({*room, availability(row)});
+    }, true);
     if (data.rooms.empty() || sections.empty() || data.starts.empty()) {
         throw std::runtime_error("Rooms, Sections and Slots must each contain at least one row of data");
     }
@@ -302,6 +313,43 @@ Dataset loadWorkbookTables(std::istream& input) {
         if (coveredSections.count(section.id) == 0) {
             throw std::runtime_error("No teaching plan has been entered for section '" + section.id + "'");
         }
+    }
+    return data;
+}
+
+Dataset loadPortableTables(std::istream& input) {
+    const InputTables tables(input);
+    Dataset data;
+    ChainedTable<std::size_t> rooms;
+    std::unordered_set<std::string> sessions;
+    std::unordered_set<int> starts;
+    tables.read("rooms", roomsHeader, [&](const auto& row) {
+        auto room = readRoom(row);
+        if (rooms.find(room.id)) throw std::runtime_error("Duplicate room ID '" + room.id + "'");
+        rooms[room.id] = data.rooms.size();
+        data.rooms.push_back(std::move(room));
+    });
+    tables.read("sessions", std::string(sessionsHeader) + ",spread_across_week", [&](const auto& row) {
+        if (data.sessions.size() == 3000) throw std::runtime_error("A dataset may contain at most 3000 sessions");
+        auto session = readSession(row);
+        requireUnique(sessions, session.id);
+        session.spreadAcrossWeek = number(row[8], "spread_across_week", 0, 1) == 1;
+        data.sessions.push_back(std::move(session));
+    });
+    tables.read("slots", slotsHeader, [&](const auto& row) { addStart(data, starts, row); });
+    tables.read("faculty", facultyHeader, [&](const auto& row) {
+        data.facultyWindows.push_back({required(row[0], "Faculty ID"), availability(row)});
+    });
+    const auto roomWindow = [&](const auto& row) {
+        const auto* room = rooms.find(row[0]);
+        if (!room) throw std::runtime_error("Unknown room '" + row[0] + "'");
+        return RoomWindow{*room, availability(row)};
+    };
+    tables.read("room-availability", roomWindowsHeader,
+                [&](const auto& row) { data.roomWindows.push_back(roomWindow(row)); }, true);
+    tables.read("closures", roomWindowsHeader, [&](const auto& row) { data.closures.push_back(roomWindow(row)); }, true);
+    if (data.rooms.empty() || data.sessions.empty() || data.starts.empty()) {
+        throw std::runtime_error("Rooms, sessions and slots must each contain a data row");
     }
     return data;
 }
