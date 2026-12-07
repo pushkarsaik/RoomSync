@@ -9,6 +9,9 @@ const filter = get("filter");
 const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const labels = { section: "Group / section", room: "Room", faculty: "Faculty" };
 let timetable;
+let dragged;
+let previewCell;
+let previewVersion = 0;
 
 const sample = {
   Rooms: [
@@ -64,6 +67,7 @@ async function request(path, payload, message, fresh = false) {
     if (fresh) view.value = "section";
     setFilters(!fresh);
     setRooms(!fresh);
+    setRoomGrid(fresh);
     showDashboard();
     showRepair(timetable.repaired);
     const count = timetable.assignments.length;
@@ -71,6 +75,7 @@ async function request(path, payload, message, fresh = false) {
     get("totals").textContent = `${count} of ${count + missing} sessions scheduled · ${missing} unassigned · ${timetable.conflicts.length} conflicts`;
     get("results").hidden = false;
     status.textContent = !payload ? "Current timetable loaded."
+      : path === "/api/move" ? "Class moved."
       : path === "/api/closure" ? "Room closure applied." : "Timetable generated.";
     if (timetable.limited) status.textContent += " The search limit was reached. The best schedule found is shown.";
   } catch (error) {
@@ -208,7 +213,140 @@ function textRow(values) {
   return tr;
 }
 
+function matrixHeader(table, columns) {
+  const row = document.createElement("tr");
+  for (const column of columns) {
+    const heading = document.createElement("th");
+    heading.scope = "col";
+    heading.textContent = column;
+    row.append(heading);
+  }
+  table.tHead.replaceChildren(row);
+}
+
+function roomRow(room) {
+  const row = document.createElement("tr");
+  const heading = document.createElement("th");
+  heading.scope = "row";
+  heading.textContent = room.id;
+  heading.title = room.name;
+  row.append(heading);
+  return row;
+}
+
+function setRoomGrid(fresh) {
+  const pages = get("grid-rooms");
+  const previous = fresh ? 0 : Number(pages.value);
+  const options = [];
+  for (let i = 0; i < timetable.rooms.length; i += 25) {
+    const first = timetable.rooms[i].id;
+    const last = timetable.rooms[Math.min(i + 24, timetable.rooms.length - 1)].id;
+    options.push(new Option(first === last ? first : `${first} – ${last}`, i));
+  }
+  pages.replaceChildren(...options);
+  pages.value = String(Math.min(previous, Math.max(0, (options.length - 1) * 25)));
+  if (fresh) get("grid-day").value = timetable.periods[0]?.day || "Mon";
+  renderRoomGrid();
+}
+
+function visibleRooms() {
+  const start = Number(get("grid-rooms").value);
+  return timetable.rooms.slice(start, start + 25);
+}
+
+function clearPreview() {
+  ++previewVersion;
+  previewCell?.classList.remove("checking", "valid-drop", "invalid-drop");
+  previewCell = undefined;
+}
+
+function moveBody(id, cell) {
+  return [timetable.revision, id, cell.dataset.room, cell.dataset.day, cell.dataset.start].join("\t");
+}
+
+async function previewMove(cell) {
+  clearPreview();
+  const version = previewVersion;
+  previewCell = cell;
+  cell.classList.add("checking");
+  get("move-status").textContent = "Checking room, time and existing bookings…";
+  try {
+    const response = await fetch("/api/check-move", {
+      method: "POST", headers: { "Content-Type": "application/x-roomsync" }, body: moveBody(dragged, cell),
+    });
+    const result = await response.json();
+    if (version !== previewVersion) return;
+    cell.classList.remove("checking");
+    cell.classList.add(result.valid ? "valid-drop" : "invalid-drop");
+    get("move-status").textContent = result.valid ? "Valid move. Drop to save." : result.error;
+  } catch (error) {
+    if (version !== previewVersion) return;
+    cell.classList.remove("checking");
+    cell.classList.add("invalid-drop");
+    get("move-status").textContent = error.message;
+  }
+}
+
+function renderRoomGrid() {
+  clearPreview();
+  const day = get("grid-day").value;
+  const periods = timetable.periods.filter((period) => period.day === day).map(({ start }) => start).sort();
+  const table = get("room-grid");
+  matrixHeader(table, ["Room", ...periods]);
+  const assigned = new Map();
+  for (const entry of timetable.assignments) {
+    if (entry.day !== day) continue;
+    if (!assigned.has(entry.room)) assigned.set(entry.room, []);
+    assigned.get(entry.room).push(entry);
+  }
+  get("move-status").textContent = periods.length ? "" : "No periods are offered on this day.";
+  table.tBodies[0].replaceChildren(...visibleRooms().map((room) => {
+    const row = roomRow(room);
+    for (const start of periods) {
+      const cell = row.insertCell();
+      Object.assign(cell.dataset, { room: room.id, day, start });
+      for (const entry of assigned.get(room.id) ?? []) {
+        if (start < entry.start || start >= entry.end) continue;
+        const card = document.createElement("div");
+        card.className = `meeting ${entry.type}`;
+        card.textContent = start === entry.start ? `${entry.course} · ${entry.section}` : `↳ ${entry.id}`;
+        if (start === entry.start) {
+          card.draggable = true;
+          card.addEventListener("dragstart", (event) => {
+            dragged = entry.id;
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", entry.id);
+          });
+          card.addEventListener("dragend", () => { dragged = undefined; clearPreview(); });
+        }
+        cell.append(card);
+      }
+    }
+    return row;
+  }));
+}
+
+function showHeatmap() {
+  const table = get("heatmap");
+  const hours = Array.from({ length: 24 }, (_, hour) => hour)
+    .filter((hour) => timetable.rooms.some((room) => room.hours[hour][1]));
+  matrixHeader(table, ["Room", ...hours.map((hour) => `${String(hour).padStart(2, "0")}:00`)]);
+  table.tBodies[0].replaceChildren(...visibleRooms().map((room) => {
+    const row = roomRow(room);
+    for (const hour of hours) {
+      const [used, available] = room.hours[hour];
+      const cell = row.insertCell();
+      const value = percentage(used, available);
+      cell.textContent = available ? `${Math.round(value)}%` : "—";
+      cell.title = `${used} occupied / ${available} available minutes`;
+      if (available) cell.style.setProperty("--intensity", `${Math.round(value * .65 + 10)}%`);
+    }
+    return row;
+  }));
+}
+
 function showDashboard() {
+  showHeatmap();
   get("usage").replaceChildren(...timetable.rooms.map((room) => {
     const line = document.createElement("div");
     line.className = "usage-row";
@@ -351,4 +489,23 @@ get("closure-form").addEventListener("submit", (event) => {
 view.addEventListener("change", () => setFilters());
 filter.addEventListener("change", showTimetable);
 get("export").addEventListener("click", download);
+get("grid-day").addEventListener("change", renderRoomGrid);
+get("grid-rooms").addEventListener("change", () => { renderRoomGrid(); showHeatmap(); });
+get("room-grid").addEventListener("dragover", (event) => {
+  const cell = event.target.closest("td[data-room]");
+  if (!dragged || !cell) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  if (cell !== previewCell) previewMove(cell);
+});
+get("room-grid").addEventListener("drop", async (event) => {
+  const cell = event.target.closest("td[data-room]");
+  if (!dragged || !cell) return;
+  event.preventDefault();
+  const body = moveBody(dragged, cell);
+  dragged = undefined;
+  clearPreview();
+  await request("/api/move", () => body, "Validating the class move…");
+  get("move-status").textContent = status.textContent;
+});
 request("/api/timetable", null, "Checking for a current timetable…", true);

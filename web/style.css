@@ -98,6 +98,13 @@ tbody tr:nth-child(even) { background: #fafbfe; }
 .diff-lost td { background: var(--lost, #ffeaec); }
 .diff-unchanged { color: var(--muted); opacity: .75; }
 #repair .table-wrap { max-height: 24rem; }
+#room-grid td { min-width: 8rem; border-right: 1px solid var(--line); vertical-align: top; }
+#room-grid [draggable] { cursor: grab; }
+#room-grid .checking { box-shadow: inset 0 0 0 2px #8c79cf; }
+#room-grid .valid-drop { box-shadow: inset 0 0 0 3px #219468; }
+#room-grid .invalid-drop { box-shadow: inset 0 0 0 3px #c73c4a; }
+.heatmap { margin-top: 1rem; }
+#heatmap td { background: color-mix(in srgb, var(--accent) var(--intensity, 0%), transparent); }
 .lab-grid:not([hidden]) { display: grid; grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr); gap: 1rem; margin-top: 1rem; }
 #lab-graph { width: 100%; max-height: 32rem; background: var(--graph, #f5f7fc); border-radius: .6rem; }
 #lab-graph line { stroke: var(--graph-edge, #8596b7); stroke-opacity: .45; }

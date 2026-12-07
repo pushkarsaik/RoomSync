@@ -1,6 +1,7 @@
 #ifndef ROOMSYNC_HPP
 #define ROOMSYNC_HPP
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
@@ -127,6 +128,8 @@ struct RoomUsage {
     int available = 0;
 };
 
+using HourlyUsage = std::array<RoomUsage, 24>;
+
 struct Measurement {
     Strategy strategy;
     double milliseconds;
@@ -145,10 +148,14 @@ bool intervalsOverlap(const Interval& first, const Interval& second);
 std::vector<Conflict> auditConflicts(const Dataset& data, const Schedule& schedule);
 RoomWindow parseClosure(const Dataset& data, const std::string& room, const std::string& day,
                         const std::string& start, const std::string& end);
+Time parseStart(const std::string& day, const std::string& start);
+Assignment validateMove(const Dataset& data, const Schedule& schedule, const std::string& id,
+                        const std::string& room, Time start);
 void updateRoom(Dataset& data, const std::string& fields);
 Repair repairSchedule(const Dataset& data, const Schedule& before, RoomWindow closure);
 Disruption disruption(const Schedule& before, const Schedule& after, std::size_t sessions);
 std::vector<RoomUsage> roomUsage(const Dataset& data, const Schedule& schedule);
+std::vector<HourlyUsage> hourlyUsage(const Dataset& data, const Schedule& schedule);
 std::vector<Measurement> compareStrategies(const Dataset& data, int iterations = 1);
 const char* strategyName(Strategy strategy);
 Dataset makeDataset(const std::string& profile);

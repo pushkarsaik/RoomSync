@@ -15,6 +15,7 @@
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 
 namespace {
@@ -69,6 +70,7 @@ struct State {
     Dataset data;
     Schedule schedule;
     std::string snapshot;
+    std::size_t revision = 0;
 };
 
 std::string placementJson(const Dataset& data, const Assignment& entry) {
@@ -107,9 +109,9 @@ std::string scheduleJson(const State& state, const std::vector<Change>& changes,
                          const Schedule* before) {
     const auto& data = state.data;
     const auto& schedule = state.schedule;
-    const auto usage = roomUsage(data, schedule);
+    const auto usage = hourlyUsage(data, schedule);
     std::ostringstream result;
-    result << "{\"assignments\":[";
+    result << "{\"revision\":" << state.revision << ",\"assignments\":[";
     const char* comma = "";
     for (const auto& entry : schedule.assignments) {
         result << comma << placementJson(data, entry);
@@ -138,7 +140,16 @@ std::string scheduleJson(const State& state, const std::vector<Change>& changes,
         result << comma << "{\"id\":" << jsonString(room.id)
                << ",\"name\":" << jsonString(room.name) << ",\"type\":" << jsonString(room.type)
                << ",\"equipment\":" << jsonString(equipment) << ",\"capacity\":" << room.capacity
-               << ",\"occupied\":" << usage[i].occupied << ",\"available\":" << usage[i].available << '}';
+               << ",\"hours\":[";
+        RoomUsage total;
+        const char* separator = "";
+        for (const auto hour : usage[i]) {
+            result << separator << '[' << hour.occupied << ',' << hour.available << ']';
+            separator = ",";
+            total.occupied += hour.occupied;
+            total.available += hour.available;
+        }
+        result << "],\"occupied\":" << total.occupied << ",\"available\":" << total.available << '}';
         comma = ",";
     }
     result << "],\"conflicts\":[";
@@ -254,8 +265,21 @@ std::string traceJson(const Dataset& data) {
     return result.str();
 }
 
+Assignment requestedMove(const State& state, const std::string& body) {
+    std::istringstream input(body);
+    std::string revision, session, room, day, start;
+    if (!std::getline(input, revision, '\t') || !std::getline(input, session, '\t') ||
+        !std::getline(input, room, '\t') || !std::getline(input, day, '\t') ||
+        !std::getline(input, start) || input.peek() != EOF) {
+        throw std::runtime_error("Choose a class, room and published period");
+    }
+    if (revision != std::to_string(state.revision)) throw std::runtime_error("The timetable changed. Refresh before moving a class.");
+    return validateMove(state.data, state.schedule, session, room, parseStart(day, start));
+}
+
 void applyRequest(State& state, const std::string& path, const std::string& body) {
     State next;
+    next.revision = state.revision + 1;
     Repair repair;
     if (path == "/api/schedule") {
         std::istringstream input(body);
@@ -275,7 +299,7 @@ void applyRequest(State& state, const std::string& path, const std::string& body
         next.data = state.data;
         if (path == "/api/room") {
             updateRoom(next.data, body);
-        } else {
+        } else if (path == "/api/closure") {
             std::istringstream input(body);
             std::string room, day, start, end;
             if (!std::getline(input, room, '\t') || !std::getline(input, day, '\t') ||
@@ -288,7 +312,19 @@ void applyRequest(State& state, const std::string& path, const std::string& body
         }
     }
     const bool repaired = path == "/api/closure";
-    next.schedule = repaired ? std::move(repair.schedule) : plan(next.data, Strategy::ColoringBacktracking);
+    if (path == "/api/move") {
+        const auto move = requestedMove(state, body);
+        next.schedule = state.schedule;
+        for (auto& entry : next.schedule.assignments) {
+            if (entry.session == move.session) entry = move;
+        }
+        std::sort(next.schedule.assignments.begin(), next.schedule.assignments.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.interval.start.day, a.interval.start.minute, a.room, a.session) <
+                   std::tie(b.interval.start.day, b.interval.start.minute, b.room, b.session);
+        });
+    } else {
+        next.schedule = repaired ? std::move(repair.schedule) : plan(next.data, Strategy::ColoringBacktracking);
+    }
     next.snapshot = scheduleJson(next, repair.changes, repair.collateral, repaired ? &state.schedule : nullptr);
     state = std::move(next);
 }
@@ -338,7 +374,8 @@ void serve(SOCKET socket, State& state) {
         return;
     }
     if (method == "POST" && (path == "/api/schedule" || path == "/api/dataset" ||
-                            path == "/api/room" || path == "/api/closure" || path == "/api/generate")) {
+                            path == "/api/room" || path == "/api/closure" || path == "/api/generate" ||
+                            path == "/api/move" || path == "/api/check-move")) {
         const auto origin = headers.find("origin");
         if (origin != headers.end() && origin->second != "http://" + host) {
             errorReply(socket, "403 Forbidden", "Use the local RoomSync page to generate the timetable");
@@ -363,6 +400,11 @@ void serve(SOCKET socket, State& state) {
             return;
         }
         try {
+            if (path == "/api/check-move") {
+                requestedMove(state, data.substr(bodyStart, size));
+                reply(socket, "200 OK", "application/json; charset=utf-8", "{\"valid\":true}");
+                return;
+            }
             applyRequest(state, path, data.substr(bodyStart, size));
             reply(socket, "200 OK", "application/json; charset=utf-8", state.snapshot);
         } catch (const std::runtime_error& error) {

@@ -19,8 +19,8 @@
 namespace roomsync {
 
 // Count offered and occupied room minutes using bounded weekly bitmaps.
-// O(R * week_minutes + N * maximum_duration), with O(R * week_minutes) space.
-std::vector<RoomUsage> roomUsage(const Dataset& data, const Schedule& schedule) {
+// O(R * week_minutes + N * maximum_duration), with three reusable weekly grids.
+std::vector<HourlyUsage> hourlyUsage(const Dataset& data, const Schedule& schedule) {
     constexpr int dayMinutes = 1440;
     using Week = std::array<bool, weekDays * dayMinutes>;
     Week offered{};
@@ -29,21 +29,35 @@ std::vector<RoomUsage> roomUsage(const Dataset& data, const Schedule& schedule) 
         std::fill(week.begin() + day + time.start.minute, week.begin() + day + time.endMinute, value);
     };
     for (const auto start : data.starts) mark(offered, {start, std::min(dayMinutes, start.minute + periodMinutes)}, true);
-    std::vector<bool> restricted(data.rooms.size());
-    std::vector<Week> open(data.rooms.size()), booked(data.rooms.size());
-    for (const auto& window : data.roomWindows) {
-        restricted.at(window.room) = true;
-        mark(open[window.room], window.interval, true);
-    }
-    for (std::size_t i = 0; i < open.size(); ++i) if (!restricted[i]) open[i].fill(true);
-    for (const auto& closure : data.closures) mark(open.at(closure.room), closure.interval, false);
-    for (const auto& entry : schedule.assignments) mark(booked.at(entry.room), entry.interval, true);
-    std::vector<RoomUsage> result(data.rooms.size());
+    std::vector<std::vector<Interval>> available(data.rooms.size()), closures(data.rooms.size()), booked(data.rooms.size());
+    for (const auto& window : data.roomWindows) available.at(window.room).push_back(window.interval);
+    for (const auto& closure : data.closures) closures.at(closure.room).push_back(closure.interval);
+    for (const auto& entry : schedule.assignments) booked.at(entry.room).push_back(entry.interval);
+    std::vector<HourlyUsage> result(data.rooms.size());
+    Week open{}, occupied{};
     for (std::size_t room = 0; room < result.size(); ++room) {
+        open.fill(available[room].empty());
+        occupied.fill(false);
+        for (const auto& interval : available[room]) mark(open, interval, true);
+        for (const auto& interval : closures[room]) mark(open, interval, false);
+        for (const auto& interval : booked[room]) mark(occupied, interval, true);
         for (std::size_t minute = 0; minute < offered.size(); ++minute) {
-            if (!offered[minute] || !open[room][minute]) continue;
-            ++result[room].available;
-            result[room].occupied += booked[room][minute];
+            if (!offered[minute] || !open[minute]) continue;
+            auto& usage = result[room][minute % dayMinutes / 60];
+            ++usage.available;
+            usage.occupied += occupied[minute];
+        }
+    }
+    return result;
+}
+
+std::vector<RoomUsage> roomUsage(const Dataset& data, const Schedule& schedule) {
+    const auto hours = hourlyUsage(data, schedule);
+    std::vector<RoomUsage> result(hours.size());
+    for (std::size_t room = 0; room < hours.size(); ++room) {
+        for (const auto hour : hours[room]) {
+            result[room].occupied += hour.occupied;
+            result[room].available += hour.available;
         }
     }
     return result;

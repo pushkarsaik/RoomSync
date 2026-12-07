@@ -63,11 +63,21 @@
         </div>
         <p id="empty" class="empty" hidden>No sessions are scheduled for this view.</p>
       </div>
+      <section class="management panel controls" aria-labelledby="room-grid-heading">
+        <h2 id="room-grid-heading">Room-by-time editor</h2>
+        <p class="hint">Drag a class onto a room and period. The scheduler checks the move before it is saved.</p>
+        <div class="actions">
+          <div><label for="grid-day">Day</label><select id="grid-day"><option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option><option>Fri</option><option>Sat</option></select></div>
+          <div><label for="grid-rooms">Rooms</label><select id="grid-rooms"></select></div>
+        </div>
+        <p id="move-status" class="hint" role="status"></p>
+        <div class="table-wrap"><table id="room-grid"><thead></thead><tbody></tbody></table></div>
+      </section>
       <section id="conflict-panel" hidden class="panel issues" aria-labelledby="conflict-heading">
         <h3 id="conflict-heading">Booking conflicts</h3><ul></ul>
       </section>
       <section id="unassigned" hidden aria-labelledby="unassigned-heading" class="panel issues">
-        <h3 id="unassigned-heading">Sessions without a placement</h3>
+        <h3 id="unassigned-heading">Conflict Explainer</h3>
         <ul></ul>
       </section>
       <section id="lab" class="management" aria-labelledby="lab-heading">
@@ -131,6 +141,10 @@
             <div class="table-wrap"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Time (ms)</th><th scope="col">Placed</th><th scope="col">Success</th><th scope="col">Use</th><th scope="col">Conflicts</th></tr></thead><tbody id="strategies"></tbody></table></div>
             <div id="arena-charts" class="arena-charts"></div>
           </div>
+        </div>
+        <div class="panel controls heatmap"><h3>Utilization heatmap</h3>
+          <p class="hint">Each hour combines the available minutes across the week. A dash indicates no availability.</p>
+          <div class="table-wrap"><table id="heatmap"><thead></thead><tbody></tbody></table></div>
         </div>
       </section>
     </section>

@@ -42,6 +42,19 @@ int main() {
         check(plan(data, Strategy::ColoringGreedy).assignments.size() == 2, "Heap greedy did not place the constrained class first");
         const auto backtracking = plan(data, Strategy::ColoringBacktracking);
         check(backtracking.assignments.size() == 2 && auditConflicts(data, backtracking).empty(), "MRV did not protect the scarce projector room");
+        check(validateMove(data, backtracking, "b", "A", {5, 540}).room == 0, "Current placement should validate");
+        try {
+            validateMove(data, backtracking, "b", "B", {5, 540});
+            check(false, "Missing equipment was accepted for a move");
+        } catch (const std::runtime_error& error) {
+            check(std::string(error.what()).find("projector") != std::string::npos, "Move error did not identify the equipment");
+        }
+        try {
+            validateMove(data, backtracking, "a", "A", {5, 540});
+            check(false, "Double booking was accepted for a move");
+        } catch (const std::runtime_error& error) {
+            check(std::string(error.what()).find("DSA (b)") != std::string::npos, "Move error did not identify the blocking class");
+        }
 
         data.starts.push_back({5, 600});
         data.starts.push_back({5, 660});
@@ -56,7 +69,7 @@ int main() {
         data.sessions[1].roomType = "lab";
         const auto rejected = plan(data, Strategy::FirstFit);
         check(rejected.unassigned.size() == 2 && rejected.unassigned[0].reason.find("capacity") != std::string::npos &&
-              rejected.unassigned[1].reason == "No lab room exists", "Ineligible requests lack matching reasons");
+              rejected.unassigned[1].reason.find("No lab room exists") != std::string::npos, "Ineligible requests lack matching reasons");
 
         auto repairData = onePeriod();
         repairData.rooms[1].equipment.insert("projector");
@@ -75,6 +88,9 @@ int main() {
         repairData.closures.push_back(closure);
         const auto usage = roomUsage(repairData, timeMove.schedule);
         check(usage[0].available == 60 && usage[0].occupied == 60, "Utilization did not exclude the closure");
+        const auto hourly = hourlyUsage(repairData, timeMove.schedule);
+        check(hourly[0][9].available == 0 && hourly[0][10].occupied == 60 &&
+              hourly[0][10].available == 60, "Hourly utilization did not account for the outage");
 
         auto impossible = onePeriod();
         const Schedule projector{{{1, 0, {{5, 540}, 600}}}, {{0, "Already unassigned"}}};
@@ -87,6 +103,10 @@ int main() {
         for (const auto& row : compareStrategies(makeDataset("stress"))) {
             check(row.placed == 1 && row.requested == 5 && row.conflicts == 0, "Stress case must remain partially infeasible");
         }
+        const auto stress = plan(makeDataset("stress"), Strategy::ColoringBacktracking);
+        const auto& explanation = stress.unassigned.front().reason;
+        check(explanation.find("computers") != std::string::npos && explanation.find("L101") != std::string::npos &&
+              explanation.find("Programming Lab (S1)") != std::string::npos, "Conflict explainer omitted the blocker");
         const auto scarce = makeDataset("scarce");
         const auto seeded = generateDataset("hard", 42);
         const auto repeat = generateDataset("hard", 42);

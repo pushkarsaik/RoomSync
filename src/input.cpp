@@ -310,6 +310,10 @@ const char* dayName(int day) {
     return days.at(day);
 }
 
+Time parseStart(const std::string& day, const std::string& start) {
+    return startTime(day, start);
+}
+
 RoomWindow parseClosure(const Dataset& data, const std::string& room, const std::string& day,
                         const std::string& start, const std::string& end) {
     const auto found = std::find_if(data.rooms.begin(), data.rooms.end(), [&](const Room& entry) {

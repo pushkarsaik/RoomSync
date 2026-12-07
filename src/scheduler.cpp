@@ -5,6 +5,7 @@
 #include <array>
 #include <deque>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
@@ -546,17 +547,62 @@ public:
     }
 };
 
-Schedule collect(const Domains& domains, const std::vector<Placement>& entries,
-                 const std::vector<Index>* colors = nullptr) {
+std::string explain(const Domains& domains, const Bookings& bookings, Index index) {
+    const auto& data = domains.data;
+    const auto& session = data.sessions[index];
+    std::vector<std::string> equipment(session.equipment.begin(), session.equipment.end());
+    std::sort(equipment.begin(), equipment.end());
+    std::ostringstream reason;
+    reason << "Needs a " << session.roomType << " with " << session.enrollment << " seats";
+    for (const auto& item : equipment) reason << " + " << item;
+    reason << ". ";
+    if (!domains.rejected[index].empty()) return reason.str() + domains.rejected[index] + ".";
+    std::vector<std::string> examples;
+    std::vector<Index> rooms;
+    std::unordered_set<Index> seen;
+    for (const auto& choice : domains.choices[index]) {
+        for (Index room : choice.rooms) {
+            if (seen.insert(room).second) rooms.push_back(room);
+            const auto blockers = bookings.blockers(index, {choice.slot, room});
+            const auto interval = formatInterval(domains.at(index, choice.slot));
+            if (blockers.empty()) {
+                return reason.str() + data.rooms[room].id + " is free at " + interval +
+                       ", but the scheduling search did not select that room and period.";
+            }
+            if (examples.size() >= 3) continue;
+            const auto blocker = blockers.front();
+            const auto& other = data.sessions[blocker];
+            const std::string resource = bookings.entries[blocker].room == room ? data.rooms[room].id :
+                other.faculty == session.faculty ? session.faculty : session.group;
+            examples.push_back(data.rooms[room].id + " at " + interval + " conflicts with " +
+                               other.course + " (" + other.id + ") on " + resource);
+        }
+    }
+    reason << rooms.size() << (rooms.size() == 1 ? " room has" : " rooms have") << " eligible periods";
+    for (Index i = 0; i < std::min<Index>(4, rooms.size()); ++i) {
+        reason << (i == 0 ? " (" : ", ") << data.rooms[rooms[i]].id;
+    }
+    if (rooms.size() > 4) reason << ", …";
+    if (!rooms.empty()) reason << ')';
+    reason << ". Every eligible placement has an existing booking conflict.";
+    for (const auto& example : examples) reason << ' ' << example << '.';
+    return reason.str();
+}
+
+Schedule collect(const Domains& domains, const std::vector<Placement>& entries) {
     Schedule result;
+    Bookings bookings(domains);
+    if (std::any_of(entries.begin(), entries.end(), [](Placement entry) { return entry.room == none; })) {
+        for (Index i = 0; i < entries.size(); ++i) {
+            if (entries[i].room != none) bookings.add(i, entries[i]);
+        }
+    }
     for (Index i = 0; i < entries.size(); ++i) {
         const auto entry = entries[i];
         if (entry.room != none) {
             result.assignments.push_back({i, entry.room, domains.at(i, entry.slot)});
         } else {
-            const auto& reason = domains.rejected[i];
-            result.unassigned.push_back({i, !reason.empty() ? reason : colors && (*colors)[i] == none ?
-                    "No conflict-free period found by graph coloring" : "All eligible assignments conflict with existing bookings"});
+            result.unassigned.push_back({i, explain(domains, bookings, i)});
         }
     }
     std::sort(result.assignments.begin(), result.assignments.end(), [](const Assignment& a, const Assignment& b) {
@@ -668,9 +714,9 @@ Schedule plan(const Dataset& data, Strategy strategy, Trace* trace) {
     }
     if (strategy == Strategy::FirstFit) return collect(domains, firstFit(domains, nullptr));
     const auto colors = color(domains, trace);
-    if (strategy == Strategy::ColoringGreedy) return collect(domains, firstFit(domains, &colors, true), &colors);
+    if (strategy == Strategy::ColoringGreedy) return collect(domains, firstFit(domains, &colors, true));
     const RoomSearch search(domains, colors, trace);
-    auto result = collect(domains, search.best, &colors);
+    auto result = collect(domains, search.best);
     result.searchLimited = search.limited;
     return result;
 }
@@ -703,7 +749,7 @@ Repair repairSchedule(const Dataset& data, const Schedule& before, RoomWindow cl
             return missing.session == entry.session;
         });
         if (old != before.unassigned.end()) entry.reason = old->reason;
-        else if (affected[entry.session]) entry.reason = "No way to restore this meeting within the room-closure repair search";
+        else if (affected[entry.session]) entry.reason = "Room outage displaced this class. " + entry.reason;
     }
     for (const auto& entry : before.assignments) {
         const auto after = search.best[entry.session];
@@ -735,6 +781,64 @@ Disruption disruption(const Schedule& before, const Schedule& after, std::size_t
         }
     }
     return result;
+}
+
+Assignment validateMove(const Dataset& data, const Schedule& schedule, const std::string& id,
+                        const std::string& roomId, Time start) {
+    const auto current = std::find_if(schedule.assignments.begin(), schedule.assignments.end(), [&](const Assignment& entry) {
+        return data.sessions[entry.session].id == id;
+    });
+    if (current == schedule.assignments.end()) throw std::runtime_error("That class is no longer scheduled");
+    const auto room = std::find_if(data.rooms.begin(), data.rooms.end(), [&](const Room& entry) { return entry.id == roomId; });
+    if (room == data.rooms.end()) throw std::runtime_error("Unknown room '" + roomId + "'");
+    const auto& session = data.sessions[current->session];
+    if (room->type != session.roomType) throw std::runtime_error(id + " needs a " + session.roomType);
+    if (room->capacity < session.enrollment) {
+        throw std::runtime_error(id + " needs " + std::to_string(session.enrollment) + " seats. " +
+                                 roomId + " has " + std::to_string(room->capacity) + ".");
+    }
+    std::vector<std::string> equipment(session.equipment.begin(), session.equipment.end());
+    std::sort(equipment.begin(), equipment.end());
+    for (const auto& item : equipment) {
+        if (!room->equipment.count(item)) throw std::runtime_error(roomId + " lacks required equipment: " + item);
+    }
+    const auto roomIndex = static_cast<Index>(room - data.rooms.begin());
+    const Interval interval{start, start.minute + session.duration};
+    const auto startMatches = [&](Time time) { return !earlier(time, start) && !earlier(start, time); };
+    if (std::none_of(data.starts.begin(), data.starts.end(), startMatches)) {
+        throw std::runtime_error("Choose a published start period");
+    }
+    std::vector<Interval> offered, faculty, roomWindows;
+    for (const auto time : data.starts) offered.push_back({time, std::min(1440, time.minute + periodMinutes)});
+    for (const auto& window : data.facultyWindows) {
+        if (window.faculty == session.faculty) faculty.push_back(window.interval);
+    }
+    for (const auto& window : data.roomWindows) if (window.room == roomIndex) roomWindows.push_back(window.interval);
+    mergeAvailability(offered);
+    mergeAvailability(faculty);
+    mergeAvailability(roomWindows);
+    if (!contains(offered, interval)) throw std::runtime_error("The class does not fit in continuous periods at " + formatInterval(interval));
+    if (!contains(faculty, interval)) throw std::runtime_error(session.faculty + " is unavailable at " + formatInterval(interval));
+    if (!roomWindows.empty() && !contains(roomWindows, interval)) {
+        throw std::runtime_error(roomId + " is outside its availability at " + formatInterval(interval));
+    }
+    for (const auto& closure : data.closures) {
+        if (closure.room == roomIndex && intervalsOverlap(interval, closure.interval)) {
+            throw std::runtime_error(roomId + " has an outage at " + formatInterval(closure.interval));
+        }
+    }
+    for (const auto& entry : schedule.assignments) {
+        if (entry.session == current->session || !intervalsOverlap(interval, entry.interval)) continue;
+        const auto& other = data.sessions[entry.session];
+        const auto resource = entry.room == roomIndex ? roomId :
+            other.faculty == session.faculty ? session.faculty :
+            other.group == session.group ? session.group : "";
+        if (!resource.empty()) {
+            throw std::runtime_error(resource + " is booked by " + other.course + " (" + other.id +
+                                     ") at " + formatInterval(entry.interval));
+        }
+    }
+    return {current->session, roomIndex, interval};
 }
 
 // Group by resource and sweep sorted half-open intervals. O(N log N + K),
