@@ -1,4 +1,5 @@
 import { encodeTables, readWorkbook, schema } from "./workbook.js";
+import { resetLab } from "./lab.js";
 
 const get = (id) => document.getElementById(id);
 const form = get("upload");
@@ -47,24 +48,30 @@ async function request(path, payload, message, fresh = false) {
   status.removeAttribute("data-error");
   status.textContent = message;
   try {
-    const response = await fetch(path, {
+    const response = await fetch(path, payload ? {
       method: "POST",
       headers: { "Content-Type": "application/x-roomsync" },
       body: await payload(),
-    });
+    } : undefined);
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "The timetable could not be generated.");
+    if (!response.ok) throw new Error(result?.error || "The timetable could not be loaded.");
+    if (!result) {
+      status.textContent = "";
+      return;
+    }
     timetable = result;
+    resetLab();
     if (fresh) view.value = "section";
     setFilters(!fresh);
     setRooms(!fresh);
     showDashboard();
-    showRepair(path === "/api/closure");
+    showRepair(timetable.repaired);
     const count = timetable.assignments.length;
     const missing = timetable.unassigned.length;
     get("totals").textContent = `${count} of ${count + missing} sessions scheduled · ${missing} unassigned · ${timetable.conflicts.length} conflicts`;
     get("results").hidden = false;
-    status.textContent = path === "/api/closure" ? "Room closure applied." : "Timetable generated.";
+    status.textContent = !payload ? "Current timetable loaded."
+      : path === "/api/closure" ? "Room closure applied." : "Timetable generated.";
     if (timetable.limited) status.textContent += " The search limit was reached. The best schedule found is shown.";
   } catch (error) {
     status.dataset.error = "";
@@ -178,13 +185,18 @@ function fillRoomForm() {
 function setClosurePeriods() {
   const period = get("close-period");
   const options = timetable.periods.filter(({ day }) => day === get("close-day").value).map(({ start }) => start).sort();
-  const allDay = get("close-mode").value === "day";
+  const mode = get("close-mode").value;
   const previous = period.value;
   period.replaceChildren(...(options.length ? options.map((start) => new Option(start, start)) : [new Option("No periods on this day", "")]));
   if (options.includes(previous)) period.value = previous;
-  get("close-period-field").hidden = allDay;
-  period.disabled = allDay;
-  period.required = !allDay;
+  get("close-period-field").hidden = mode !== "period";
+  period.disabled = mode !== "period";
+  period.required = mode === "period";
+  for (const field of ["start", "end"]) {
+    get(`close-${field}-field`).hidden = mode !== "range";
+    get(`close-${field}`).disabled = mode !== "range";
+    get(`close-${field}`).required = mode === "range";
+  }
 }
 
 const percentage = (n, d) => d ? 100 * n / d : 0;
@@ -211,21 +223,62 @@ function showDashboard() {
     line.append(title, meter);
     return line;
   }));
-  get("strategies").replaceChildren(...timetable.comparisons.map((row) => textRow([
+  showComparison(timetable.comparisons, "Initial run per strategy.");
+}
+
+function showComparison(rows, caption) {
+  get("arena-status").textContent = caption;
+  get("strategies").replaceChildren(...rows.map((row) => textRow([
     row.name + (row.limited ? " (search limit)" : ""), row.ms.toFixed(3), `${row.placed}/${row.requested}`,
     percent(percentage(row.placed, row.requested)), percent(row.utilization), row.conflicts,
   ])));
+  const metrics = [
+    ["Execution time", "ms", (row) => row.ms, 3],
+    ["Classes placed", "", (row) => row.placed, 0],
+    ["Room utilization", "%", (row) => row.utilization, 1, 100],
+    ["Conflicts", "", (row) => row.conflicts, 0],
+  ];
+  get("arena-charts").replaceChildren(...metrics.map(([title, unit, value, decimals, scale]) => {
+    const panel = document.createElement("section");
+    const heading = document.createElement("h4");
+    heading.textContent = title;
+    panel.append(heading);
+    const max = scale || Math.max(1e-9, ...rows.map(value));
+    for (const row of rows) {
+      const label = document.createElement("label");
+      label.textContent = `${row.name} · ${value(row).toFixed(decimals)}${unit}`;
+      const meter = document.createElement("meter");
+      meter.max = max;
+      meter.value = value(row);
+      label.append(meter);
+      panel.append(label);
+    }
+    return panel;
+  }));
 }
 
 function showRepair(show) {
   get("repair").hidden = !show;
   if (!show) return;
-  const { changes, collateral } = timetable;
+  const { changes, collateral, disruption } = timetable;
   get("repair-summary").textContent = `${changes.length} ${changes.length === 1 ? "change" : "changes"} · ${collateral} other ${collateral === 1 ? "class" : "classes"} moved.`;
   const placement = (entry) => entry ? `${entry.day} ${entry.start}–${entry.end} · ${entry.room}` : "Unassigned";
-  get("repair-body").replaceChildren(...changes.map(({ before, after }) => textRow([
-    `${before.course} · ${before.section} · ${before.id}`, placement(before), placement(after),
+  get("disruption-scores").replaceChildren(...disruption.map((score, index) => textRow([
+    index === 0 ? "Minimal-change repair" : "Full re-solve", score.moved, score.lost, score.added, score.placed,
   ])));
+  const changed = new Set(changes.map(({ before }) => before.id));
+  const rows = changes.map(({ before, after }) => {
+    const row = textRow([`${before.course} · ${before.section} · ${before.id}`, placement(before), placement(after)]);
+    row.className = after ? "diff-moved" : "diff-lost";
+    return row;
+  });
+  for (const entry of timetable.assignments) {
+    if (changed.has(entry.id)) continue;
+    const row = textRow([`${entry.course} · ${entry.section} · ${entry.id}`, placement(entry), placement(entry)]);
+    row.className = "diff-unchanged";
+    rows.push(row);
+  }
+  get("repair-body").replaceChildren(...rows);
 }
 
 function csvCell(value) {
@@ -256,6 +309,26 @@ get("load-dataset").addEventListener("submit", (event) => {
   event.preventDefault();
   request("/api/dataset", () => get("profile").value, "Loading the dataset…", true);
 });
+get("generator").addEventListener("submit", (event) => {
+  event.preventDefault();
+  request("/api/generate", () => `${get("difficulty").value}\t${get("seed").value}`, "Generating seeded data…", true);
+});
+get("run-all").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  const current = timetable;
+  button.disabled = true;
+  get("arena-status").textContent = "Benchmarking all three strategies…";
+  try {
+    const response = await fetch("/api/compare");
+    const rows = await response.json();
+    if (!response.ok) throw new Error(rows.error);
+    if (current === timetable) showComparison(rows, "Mean runtime across five runs per strategy.");
+  } catch (error) {
+    if (current === timetable) get("arena-status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 get("room-edit").addEventListener("change", fillRoomForm);
 get("close-mode").addEventListener("change", setClosurePeriods);
 get("close-day").addEventListener("change", setClosurePeriods);
@@ -267,12 +340,15 @@ get("room-form").addEventListener("submit", (event) => {
 });
 get("closure-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const wholeDay = get("close-mode").value === "day";
-  const start = wholeDay ? "00:00" : get("close-period").value;
-  const hour = Number(start.slice(0, 2));
-  const end = wholeDay || hour === 23 ? "24:00" : `${String(hour + 1).padStart(2, "0")}:${start.slice(3)}`;
-  request("/api/closure", () => [get("close-room").value, get("close-day").value, start, end].join("\t"), "Repairing the timetable…");
+  const mode = get("close-mode").value;
+  const start = mode === "day" ? "00:00" : get(mode === "range" ? "close-start" : "close-period").value;
+  const day = get("close-day").value;
+  const end = mode === "day" ? "24:00" : mode === "range" ? get("close-end").value
+    : timetable.periods.find((period) => period.day === day && period.start === start)?.end;
+  if (!end) return;
+  request("/api/closure", () => [get("close-room").value, day, start, end].join("\t"), "Repairing the timetable…");
 });
 view.addEventListener("change", () => setFilters());
 filter.addEventListener("change", showTimetable);
 get("export").addEventListener("click", download);
+request("/api/timetable", null, "Checking for a current timetable…", true);

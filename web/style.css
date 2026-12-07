@@ -92,8 +92,20 @@ tbody tr:nth-child(even) { background: #fafbfe; }
 .fields .full { grid-column: 1 / -1; }
 .usage-row { display: grid; grid-template-columns: minmax(6.5rem, auto) 1fr; align-items: center; gap: .7rem; margin-top: .6rem; font-size: .92rem; }
 .usage-row meter { width: 100%; }
+.arena-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .65rem 1rem; }
+.arena-charts meter { display: block; width: 100%; }
+.diff-moved td { background: var(--moved, #e4f4ea); }
+.diff-lost td { background: var(--lost, #ffeaec); }
+.diff-unchanged { color: var(--muted); opacity: .75; }
+#repair .table-wrap { max-height: 24rem; }
+.lab-grid:not([hidden]) { display: grid; grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr); gap: 1rem; margin-top: 1rem; }
+#lab-graph { width: 100%; max-height: 32rem; background: var(--graph, #f5f7fc); border-radius: .6rem; }
+#lab-graph line { stroke: var(--graph-edge, #8596b7); stroke-opacity: .45; }
+#lab-graph text { fill: currentColor; text-anchor: middle; font-size: 13px; }
+#lab-stack { max-height: 15rem; overflow: auto; }
 @media (max-width: 50rem) {
   .admin-grid, .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .lab-grid:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 36rem) {
   .shell { width: calc(100% - 1.5rem); }

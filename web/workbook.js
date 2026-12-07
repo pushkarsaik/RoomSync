@@ -8,7 +8,9 @@ export const schema = {
 };
 
 const memberLimit = 8 * 1024 * 1024;
+const tableLimit = 1024 * 1024;
 const decoder = new TextDecoder();
+const encoder = new TextEncoder();
 
 function archive(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -29,12 +31,14 @@ function archive(buffer) {
   for (let i = 0; i < u16(end + 10); i++) {
     if (offset + 46 > directoryEnd || u32(offset) !== 0x02014b50) throw new Error("The workbook archive is damaged.");
     const nameLength = u16(offset + 28);
+    const next = offset + 46 + nameLength + u16(offset + 30) + u16(offset + 32);
+    if (next > directoryEnd) throw new Error("The workbook archive is damaged.");
     const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
     entries.set(name, {
       method: u16(offset + 10), flags: u16(offset + 8),
       size: u32(offset + 24), compressed: u32(offset + 20), local: u32(offset + 42),
     });
-    offset += 46 + nameLength + u16(offset + 30) + u16(offset + 32);
+    offset = next;
   }
 
   return async (name, optional = false) => {
@@ -91,6 +95,11 @@ function excelTime(value) {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
+function isoTime(value) {
+  // Some workbook writers store time cells as ISO 8601 instead of day fractions.
+  return /^(?:\d{4}-\d{2}-\d{2}T)?(\d{2}:\d{2})(?::00(?:\.0+)?)?$/.exec(value)?.[1] ?? value;
+}
+
 function sheetRows(document, sharedStrings, name) {
   const rows = new Map();
   for (const row of elements(document, "row")) {
@@ -134,8 +143,9 @@ function sheetRows(document, sharedStrings, name) {
       const cell = row?.get(column);
       if (!cell) return "";
       if (cell.kind === "e") throw new Error(`${name}, row ${index} contains an Excel cell error.`);
-      if ((cell.kind === null || cell.kind === "n") && ["start", "end"].includes(schema[name][position])) {
-        return excelTime(cell.value);
+      if (["start", "end"].includes(schema[name][position])) {
+        if (cell.kind === null || cell.kind === "n") return excelTime(cell.value);
+        if (cell.kind === "d") return isoTime(cell.value);
       }
       return cell.value;
     }));
@@ -169,7 +179,7 @@ export async function readWorkbook(file) {
 }
 
 export function encodeTables(tables) {
-  return Object.entries(tables).map(([name, rows]) => {
+  const body = Object.entries(tables).map(([name, rows]) => {
     const data = rows.map((row) => row.map((value) => {
       const text = String(value);
       if (/[\x00-\x1f\x7f]/u.test(text)) throw new Error(`${name} contains a line break, tab, or other unsupported character.`);
@@ -177,4 +187,8 @@ export function encodeTables(tables) {
     }).join("\t")).join("\n");
     return `${name}\n${schema[name].join(",")}\n${data}`;
   }).join("\f");
+  if (encoder.encode(body).length > tableLimit) {
+    throw new Error("Workbook tables exceed the 1 MB upload limit.");
+  }
+  return body;
 }

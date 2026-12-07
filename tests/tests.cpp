@@ -39,7 +39,7 @@ int main() {
         check(!intervalsOverlap({{0, 540}, 600}, {{1, 540}, 600}), "Different days overlap");
         auto data = onePeriod();
         check(plan(data, Strategy::FirstFit).assignments.size() == 1, "First-fit fixture failed");
-        check(plan(data, Strategy::ColoringGreedy).assignments.size() == 1, "Greedy room fixture failed");
+        check(plan(data, Strategy::ColoringGreedy).assignments.size() == 2, "Heap greedy did not place the constrained class first");
         const auto backtracking = plan(data, Strategy::ColoringBacktracking);
         check(backtracking.assignments.size() == 2 && auditConflicts(data, backtracking).empty(), "MRV did not protect the scarce projector room");
 
@@ -66,6 +66,8 @@ int main() {
         const auto repaired = repairSchedule(repairData, original, closure);
         check(repaired.schedule.assignments.size() == 2 && repaired.changes.size() == 2 && repaired.collateral == 1 &&
               auditConflicts(repairData, repaired.schedule).empty(), "Repair did not relocate the single blocker");
+        const auto score = disruption(original, repaired.schedule, repairData.sessions.size());
+        check(score.moved == 2 && score.lost == 0 && score.added == 0, "Disruption score is incorrect");
         repairData.starts.push_back({5, 600});
         const auto timeMove = repairSchedule(repairData, original, closure);
         check(timeMove.changes.size() == 1 && timeMove.collateral == 0 && timeMove.changes[0].after.interval.start.minute == 600,
@@ -86,10 +88,21 @@ int main() {
             check(row.placed == 1 && row.requested == 5 && row.conflicts == 0, "Stress case must remain partially infeasible");
         }
         const auto scarce = makeDataset("scarce");
+        const auto seeded = generateDataset("hard", 42);
+        const auto repeat = generateDataset("hard", 42);
+        check(seeded.rooms.size() == 2 && seeded.sessions.size() == 50 &&
+              seeded.sessions[0].enrollment == repeat.sessions[0].enrollment &&
+              seeded.sessions[0].faculty == repeat.sessions[0].faculty, "Seeded generator is not reproducible");
         check(plan(scarce, Strategy::ColoringGreedy).assignments.size() == 3, "Scarce fixture should defeat greedy placement");
-        const auto solved = plan(scarce, Strategy::ColoringBacktracking);
+        Trace trace;
+        const auto solved = plan(scarce, Strategy::ColoringBacktracking, &trace);
         check(solved.assignments.size() == 4 && auditConflicts(scarce, solved).empty(),
               "Backtracking failed to undo the first MRV decision");
+        std::unordered_set<std::string> events;
+        for (const auto& event : trace.events) events.insert(event.kind);
+        for (const auto kind : {"color", "heap pop", "conflict", "assign", "backtrack", "prune", "explore"}) {
+            check(events.count(kind) == 1, kind);
+        }
         std::cout << "RoomSync unit tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

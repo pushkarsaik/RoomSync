@@ -221,6 +221,15 @@ namespace {
 using Index = std::size_t;
 constexpr Index none = static_cast<Index>(-1);
 
+void record(Trace* trace, const char* kind, Index depth, Index session = none, Index slot = none, Index room = none) {
+    if (!trace) return;
+    if (trace->events.size() == 20000) {
+        trace->truncated = true;
+        return;
+    }
+    trace->events.push_back({kind, depth, session, slot, room});
+}
+
 struct Choice {
     Index slot;
     std::vector<Index> rooms;
@@ -382,7 +391,7 @@ public:
 // DSATUR colors the most saturated vertex next, breaking ties by degree and
 // domain size. Distinct neighbor colors are updated in O(E) expected total.
 // Vertex selection costs O(N²); checking candidate intervals costs O(TE).
-std::vector<Index> color(const Domains& domains) {
+std::vector<Index> color(const Domains& domains, Trace* trace) {
     const auto n = domains.choices.size();
     std::vector<Index> colors(n, none), pressure(domains.starts.size());
     std::vector<bool> visited(n, false);
@@ -407,7 +416,10 @@ std::vector<Index> color(const Domains& domains) {
             const auto& neighbors = domains.graph[next];
             if (std::any_of(neighbors.begin(), neighbors.end(), [&](Index other) {
                 return colors[other] != none && intervalsOverlap(interval, domains.at(other, colors[other]));
-            })) continue;
+            })) {
+                record(trace, "conflict", 0, next, choice.slot);
+                continue;
+            }
             const auto ratio = static_cast<double>(pressure[choice.slot]) / choice.rooms.size();
             if (best == none || (bestPressure >= 1.0 && ratio < bestPressure)) {
                 best = choice.slot;
@@ -416,6 +428,7 @@ std::vector<Index> color(const Domains& domains) {
             if (bestPressure == 0.0) break;
         }
         if (best != none) {
+            record(trace, "color", 0, next, best);
             colors[next] = best;
             ++pressure[best];
             for (Index neighbor : domains.graph[next]) saturation[neighbor].insert(best);
@@ -431,7 +444,7 @@ const Choice* fixedChoice(const std::vector<Choice>& choices, Index slot) {
 }
 
 // First-fit scans static pairs once, with one indexed booking check per pair.
-std::vector<Placement> firstFit(const Domains& domains, const std::vector<Index>* colors) {
+std::vector<Placement> firstFit(const Domains& domains, const std::vector<Index>* colors, bool heapOrder = false) {
     Bookings bookings(domains);
     auto place = [&](Index session, const Choice& choice) {
         const auto found = std::find_if(choice.rooms.begin(), choice.rooms.end(), [&](Index room) {
@@ -441,10 +454,23 @@ std::vector<Placement> firstFit(const Domains& domains, const std::vector<Index>
         bookings.add(session, {choice.slot, *found});
         return true;
     };
-    for (Index i = 0; i < domains.choices.size(); ++i) {
-        if (colors) {
-            if (const auto* choice = fixedChoice(domains.choices[i], (*colors)[i])) place(i, *choice);
-        } else {
+    if (heapOrder) {
+        using Rank = std::pair<Index, Index>;
+        const auto higher = [](const Rank& a, const Rank& b) { return a < b; };
+        BinaryHeap<Rank, decltype(higher)> heap(higher);
+        for (Index i = 0; i < domains.choices.size(); ++i) {
+            if (const auto* choice = fixedChoice(domains.choices[i], (*colors)[i])) heap.push({choice->rooms.size(), i});
+        }
+        while (!heap.empty()) {
+            const auto session = heap.pop().second;
+            place(session, *fixedChoice(domains.choices[session], (*colors)[session]));
+        }
+    } else {
+        for (Index i = 0; i < domains.choices.size(); ++i) {
+            if (colors) {
+                if (const auto* choice = fixedChoice(domains.choices[i], (*colors)[i])) place(i, *choice);
+                continue;
+            }
             for (const auto& choice : domains.choices[i]) if (place(i, choice)) break;
         }
     }
@@ -460,11 +486,20 @@ class RoomSearch {
     Index nodes_ = 0;
     static constexpr Index budget = 6000;
     Index bestCount_ = 0;
+    Trace* trace_;
 
-    void visit(Index placed, Index remaining) {
-        if (placed + remaining <= bestCount_) return;
-        if (nodes_ >= budget) { limited = true; return; }
+    void visit(Index placed, Index remaining, Index depth) {
+        if (placed + remaining <= bestCount_) {
+            record(trace_, "prune", depth);
+            return;
+        }
+        if (nodes_ >= budget) {
+            limited = true;
+            record(trace_, "prune", depth);
+            return;
+        }
         ++nodes_;
+        record(trace_, "explore", depth);
         if (placed > bestCount_) { bestCount_ = placed; best = bookings_.entries; }
         if (remaining == 0) return;
         using Rank = std::pair<Index, Index>;
@@ -475,19 +510,23 @@ class RoomSearch {
             if (!pending_[i]) continue;
             for (Index room : pending_[i]->rooms) {
                 if (bookings_.blockers(i, {pending_[i]->slot, room}).empty()) free[i].push_back(room);
+                else record(trace_, "conflict", depth, i, pending_[i]->slot, room);
             }
             heap.push({free[i].size(), i});
         }
         const auto session = heap.pop().second;
         const auto* choice = pending_[session];
+        record(trace_, "heap pop", depth, session, choice->slot);
         pending_[session] = nullptr;
         for (Index room : free[session]) {
             bookings_.add(session, {choice->slot, room});
-            visit(placed + 1, remaining - 1);
+            record(trace_, "assign", depth, session, choice->slot, room);
+            visit(placed + 1, remaining - 1, depth + 1);
             bookings_.remove(session);
+            record(trace_, "backtrack", depth, session, choice->slot, room);
             if (limited || bestCount_ >= placed + remaining) break;
         }
-        if (!limited) visit(placed, remaining - 1);
+        if (!limited) visit(placed, remaining - 1, depth + 1);
         pending_[session] = choice;
     }
 
@@ -495,15 +534,15 @@ public:
     std::vector<Placement> best;
     bool limited = false;
 
-    RoomSearch(const Domains& domains, const std::vector<Index>& colors)
-        : bookings_(domains), pending_(colors.size()), best(firstFit(domains, &colors)) {
+    RoomSearch(const Domains& domains, const std::vector<Index>& colors, Trace* trace)
+        : bookings_(domains), pending_(colors.size()), trace_(trace), best(firstFit(domains, &colors)) {
         Index eligible = 0;
         for (Index i = 0; i < colors.size(); ++i) {
             pending_[i] = fixedChoice(domains.choices[i], colors[i]);
             eligible += pending_[i] != nullptr;
             bestCount_ += best[i].room != none;
         }
-        visit(0, eligible);
+        visit(0, eligible, 0);
     }
 };
 
@@ -615,12 +654,22 @@ public:
 
 } // namespace
 
-Schedule plan(const Dataset& data, Strategy strategy) {
+Schedule plan(const Dataset& data, Strategy strategy, Trace* trace) {
     const Domains domains(data);
+    if (trace) {
+        *trace = {};
+        trace->slots = domains.starts;
+        const auto visible = std::min<std::size_t>(100, domains.graph.size());
+        for (Index session = 0; session < visible; ++session) {
+            for (Index other : domains.graph[session]) {
+                if (session < other && other < visible) trace->edges.emplace_back(session, other);
+            }
+        }
+    }
     if (strategy == Strategy::FirstFit) return collect(domains, firstFit(domains, nullptr));
-    const auto colors = color(domains);
-    if (strategy == Strategy::ColoringGreedy) return collect(domains, firstFit(domains, &colors), &colors);
-    const RoomSearch search(domains, colors);
+    const auto colors = color(domains, trace);
+    if (strategy == Strategy::ColoringGreedy) return collect(domains, firstFit(domains, &colors, true), &colors);
+    const RoomSearch search(domains, colors, trace);
     auto result = collect(domains, search.best, &colors);
     result.searchLimited = search.limited;
     return result;
@@ -632,12 +681,18 @@ Repair repairSchedule(const Dataset& data, const Schedule& before, RoomWindow cl
     const Domains domains(closed);
     std::vector<Placement> original(data.sessions.size());
     std::vector<bool> affected(data.sessions.size());
+    ChainedTable<std::vector<const Assignment*>> roomBookings;
     for (const auto& entry : before.assignments) {
         const auto start = entry.interval.start;
         const auto found = std::lower_bound(domains.starts.begin(), domains.starts.end(), start, earlier);
         if (found == domains.starts.end() || earlier(start, *found)) throw std::runtime_error("Existing booking starts outside the dataset");
         original[entry.session] = {static_cast<Index>(found - domains.starts.begin()), entry.room};
-        affected[entry.session] = entry.room == closure.room && intervalsOverlap(entry.interval, closure.interval);
+        roomBookings[data.rooms[entry.room].id].push_back(&entry);
+    }
+    if (const auto* calendar = roomBookings.find(data.rooms.at(closure.room).id)) {
+        for (const auto* entry : *calendar) {
+            affected[entry->session] = intervalsOverlap(entry->interval, closure.interval);
+        }
     }
     const RepairSearch search(domains, original, affected);
     Repair result;
@@ -660,6 +715,24 @@ Repair repairSchedule(const Dataset& data, const Schedule& before, RoomWindow cl
         if (change.placed) change.after = {entry.session, after.room, domains.at(entry.session, after.slot)};
         result.changes.push_back(change);
         result.collateral += !change.affected;
+    }
+    return result;
+}
+
+Disruption disruption(const Schedule& before, const Schedule& after, std::size_t sessions) {
+    std::vector<const Assignment*> previous(sessions), next(sessions);
+    for (const auto& entry : before.assignments) previous[entry.session] = &entry;
+    for (const auto& entry : after.assignments) next[entry.session] = &entry;
+    Disruption result;
+    for (Index i = 0; i < sessions; ++i) {
+        if (!previous[i]) {
+            result.added += next[i] != nullptr;
+        } else if (!next[i]) {
+            ++result.lost;
+        } else if (previous[i]->room != next[i]->room || earlier(previous[i]->interval.start, next[i]->interval.start) ||
+                   earlier(next[i]->interval.start, previous[i]->interval.start)) {
+            ++result.moved;
+        }
     }
     return result;
 }

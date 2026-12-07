@@ -2,9 +2,11 @@
 #define ROOMSYNC_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <iosfwd>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace roomsync {
@@ -80,6 +82,21 @@ struct Schedule {
 
 enum class Strategy { FirstFit, ColoringGreedy, ColoringBacktracking };
 
+struct TraceEvent {
+    std::string kind;
+    std::size_t depth;
+    std::size_t session;
+    std::size_t slot;
+    std::size_t room;
+};
+
+struct Trace {
+    std::vector<Time> slots;
+    std::vector<std::pair<std::size_t, std::size_t>> edges;
+    std::vector<TraceEvent> events;
+    bool truncated = false;
+};
+
 struct Conflict {
     std::size_t first;
     std::size_t second;
@@ -97,6 +114,12 @@ struct Repair {
     Schedule schedule;
     std::vector<Change> changes;
     std::size_t collateral = 0;
+};
+
+struct Disruption {
+    std::size_t moved = 0;
+    std::size_t lost = 0;
+    std::size_t added = 0;
 };
 
 struct RoomUsage {
@@ -117,17 +140,19 @@ struct Measurement {
 Dataset loadDataset(const std::string& directory);
 Dataset loadWorkbookTables(std::istream& input);
 Schedule scheduleGreedy(const Dataset& data);
-Schedule plan(const Dataset& data, Strategy strategy);
+Schedule plan(const Dataset& data, Strategy strategy, Trace* trace = nullptr);
 bool intervalsOverlap(const Interval& first, const Interval& second);
 std::vector<Conflict> auditConflicts(const Dataset& data, const Schedule& schedule);
 RoomWindow parseClosure(const Dataset& data, const std::string& room, const std::string& day,
                         const std::string& start, const std::string& end);
 void updateRoom(Dataset& data, const std::string& fields);
 Repair repairSchedule(const Dataset& data, const Schedule& before, RoomWindow closure);
+Disruption disruption(const Schedule& before, const Schedule& after, std::size_t sessions);
 std::vector<RoomUsage> roomUsage(const Dataset& data, const Schedule& schedule);
 std::vector<Measurement> compareStrategies(const Dataset& data, int iterations = 1);
 const char* strategyName(Strategy strategy);
 Dataset makeDataset(const std::string& profile);
+Dataset generateDataset(const std::string& difficulty, std::uint32_t seed);
 void saveDataset(const Dataset& data, const std::string& directory);
 std::string formatInterval(const Interval& interval);
 const char* dayName(int day);

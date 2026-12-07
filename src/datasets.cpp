@@ -13,6 +13,7 @@
 #include <chrono>
 #include <fstream>
 #include <numeric>
+#include <random>
 #include <stdexcept>
 
 namespace roomsync {
@@ -51,7 +52,7 @@ std::vector<RoomUsage> roomUsage(const Dataset& data, const Schedule& schedule) 
 const char* strategyName(Strategy strategy) {
     switch (strategy) {
         case Strategy::FirstFit: return "First-fit";
-        case Strategy::ColoringGreedy: return "DSATUR + greedy rooms";
+        case Strategy::ColoringGreedy: return "DSATUR + heap greedy";
         case Strategy::ColoringBacktracking: return "DSATUR + MRV backtracking";
     }
     throw std::runtime_error("Unknown strategy");
@@ -101,6 +102,24 @@ std::vector<Measurement> compareStrategies(const Dataset& data, int iterations) 
 
 // Deterministic synthetic profiles grow the number of groups and meetings.
 // O(N + R + F * weekdays). The stress fixture has a one-color faculty clique.
+Dataset generateDataset(const std::string& difficulty, std::uint32_t seed) {
+    if (difficulty != "easy" && difficulty != "medium" && difficulty != "hard") {
+        throw std::runtime_error("Choose Easy, Medium or Hard");
+    }
+    auto data = makeDataset(difficulty == "easy" ? "small" : "medium");
+    const bool hard = difficulty == "hard";
+    if (hard) {
+        data.rooms = {data.rooms.front(), data.rooms.back()};
+        data.starts.resize(4);
+    }
+    std::mt19937 random(seed);
+    for (auto& session : data.sessions) {
+        session.enrollment = 28 + static_cast<int>(random() % 31);
+        session.faculty = "F" + std::to_string(1 + random() % (hard ? 4 : 9));
+    }
+    return data;
+}
+
 Dataset makeDataset(const std::string& profile) {
     Dataset data;
     if (profile == "scarce") {
