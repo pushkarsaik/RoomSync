@@ -12,7 +12,7 @@ On Windows, put MinGW `g++` on PATH and run this command from the repository roo
 .\run.cmd -Test
 ```
 
-Open [RoomSync on localhost](http://127.0.0.1:8080) and select **Run demo**. Stop the server with Ctrl+C. If MinGW sits outside PATH, pass `-Compiler C:\path\to\g++.exe` to the script. The browser needs `DecompressionStream` support for compressed Excel workbooks.
+Open [RoomSync on localhost](http://127.0.0.1:8080) and select **Load sample**. Stop the server with Ctrl+C. If MinGW sits outside PATH, pass `-Compiler C:\path\to\g++.exe` to the script. The browser needs `DecompressionStream` support for compressed Excel workbooks.
 
 For a CMake build with MinGW on Windows:
 
@@ -27,19 +27,10 @@ Run the web executable from the repository root so it can find the assets and sa
 
 ## Demo workflow
 
-1. **Dashboard** shows an eight-meeting workbook demo, an RVCE-style preset, and synthetic fixtures. Filter the weekly view by section, room, or faculty. Drag a class onto the room-by-time grid for an immediate server-side check, then drop to apply it. The grid shows one day at a time. Set the destination day before dragging from the weekly view for a cross-day move.
-2. **Algorithm Lab** replays a fresh DSATUR and MRV search on the loaded dataset. Try the **Room scarcity** fixture to see heap pops, blocked choices, backtracks, and pruning. The graph shows up to 100 classes and playback records up to 20,000 events. Coloring and room search come from the same C++ engine that generates the schedule.
-3. **Strategy Arena** compares first-fit, DSATUR with heap-ordered greedy room placement, and DSATUR with MRV room backtracking. **Run all** reports mean runtime over five runs per strategy. Benchmark the same generated dataset again with the same difficulty and seed. Timings vary with hardware and current workload.
-4. **Disruption Simulator** accepts a single period, a time range, or a whole day. The comparison shows classes moved between room/time placements, classes lost, and classes newly scheduled. The detailed diff shows the applied repair and dims unchanged classes.
-5. **Conflict Explainer** lists room requirements and representative bookings that block unplaced classes. When a heuristic misses an open placement, the explanation identifies one available choice.
-6. **Data Manager** imports Excel, RoomSync JSON, or a group of named CSV files. It exports datasets separately from schedules. Use **Download current view** for timetable CSV or **Print timetable** for a printable page or PDF via the browser.
-
-## Screenshots
-
-![Weekly dashboard with the eight-meeting demo](docs/dashboard.png)
-![Algorithm Lab replay on the room-scarcity fixture](docs/algorithm-lab.png)
-
-[Strategy Arena](docs/strategy-arena.png) · [Disruption Simulator](docs/disruption.png)
+1. Load a sample or upload an Excel workbook. Filter the weekly timetable by section, room, or faculty. Use **Export CSV** or **Print timetable** to share the current view.
+2. Use **Room administration** to add or edit a room and regenerate the timetable. Close a room for a period, time range, or day and review the resulting changes and comparison with a full rerun.
+3. Use **Algorithm lab** to replay DSATUR and MRV search events. The room-scarcity sample demonstrates backtracking. The graph shows up to 100 classes, and the trace records up to 20,000 events.
+4. Use **Strategy comparison** to compare placement counts, runtime, utilization, and calendar conflicts. **Run benchmark** reports mean runtime over five runs per strategy.
 
 ## Input formats
 
@@ -58,13 +49,11 @@ Use `Mon` through `Sat`, 24-hour `HH:MM` text or Excel time cells, room types `c
 
 A Teaching Plan row targets a specific section such as `3A` or all sections in a semester such as `semester:3`. Use distinct rows for lectures and labs. Every section in the workbook needs a teaching-plan row. Excel uploads support files up to 10 MB. The scheduler accepts up to 1 MB of normalized input, 3,000 sessions, and three million feasible room-period pairs.
 
-For CSV input in the web app, select `rooms.csv`, `sessions.csv`, `slots.csv`, and `faculty.csv` together. The sample files in `data/` show the column layouts. Optional `room-availability.csv` and `closures.csv` both use `room,day,start,end`. The optional `spread_across_week` field in `sessions.csv` takes `0` or `1`. Web CSV accepts quoted values and flexible header order. A RoomSync JSON export includes every table, availability, and outages. Import regenerates the timetable from that data. Dataset exports capture constraints and meeting requests. CSV timetable export captures the current placements.
-
 ## Architecture and DSA
 
 ```mermaid
 flowchart LR
-    Sources["Excel · CSV · JSON · presets"] --> UI["Browser data and timetable controls"]
+    Sources["Excel workbooks and presets"] --> UI["Browser data and timetable controls"]
     UI -->|"Local HTTP"| Server["C++ HTTP server"]
     CLI["C++ CLI"] --> Engine
     Server --> Engine["Scheduling engine"]

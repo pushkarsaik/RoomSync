@@ -78,7 +78,6 @@ struct State {
     Dataset data;
     Schedule schedule;
     std::string snapshot;
-    std::size_t revision = 0;
 };
 
 std::string placementJson(const Dataset& data, const Assignment& entry) {
@@ -113,54 +112,13 @@ std::string comparisonJson(const Dataset& data, int runs) {
     return result.str();
 }
 
-std::string datasetJson(const Dataset& data) {
-    std::ostringstream result;
-    result << "{\"format\":\"roomsync-dataset-v1\",\"tables\":{";
-    const char* tableComma = "";
-    const auto table = [&](const char* name, const auto& entries, auto fields) {
-        result << tableComma << jsonString(name) << ":[";
-        tableComma = ",";
-        const char* rowComma = "";
-        for (const auto& entry : entries) {
-            result << rowComma << '[';
-            rowComma = ",";
-            const char* fieldComma = "";
-            for (const auto& field : fields(entry)) {
-                result << fieldComma << jsonString(field);
-                fieldComma = ",";
-            }
-            result << ']';
-        }
-        result << ']';
-    };
-    table("rooms", data.rooms, [](const Room& entry) {
-        return std::vector<std::string>{entry.id, entry.name, entry.type, std::to_string(entry.capacity), equipmentList(entry.equipment)};
-    });
-    table("sessions", data.sessions, [](const Session& entry) {
-        return std::vector<std::string>{entry.id, entry.course, entry.faculty, entry.group, std::to_string(entry.enrollment),
-            std::to_string(entry.duration), entry.roomType, equipmentList(entry.equipment), entry.spreadAcrossWeek ? "1" : "0"};
-    });
-    table("slots", data.starts, [](Time entry) {
-        return std::vector<std::string>{dayName(entry.day), formatTime(entry.minute)};
-    });
-    const auto windowFields = [](const std::string& key, const Interval& interval) {
-        return std::vector<std::string>{key, dayName(interval.start.day), formatTime(interval.start.minute), formatTime(interval.endMinute)};
-    };
-    table("faculty", data.facultyWindows, [&](const FacultyWindow& entry) { return windowFields(entry.faculty, entry.interval); });
-    const auto roomFields = [&](const RoomWindow& entry) { return windowFields(data.rooms[entry.room].id, entry.interval); };
-    table("room-availability", data.roomWindows, roomFields);
-    table("closures", data.closures, roomFields);
-    result << "}}";
-    return result.str();
-}
-
 std::string scheduleJson(const State& state, const std::vector<Change>& changes, std::size_t collateral,
                          const Schedule* before) {
     const auto& data = state.data;
     const auto& schedule = state.schedule;
-    const auto usage = hourlyUsage(data, schedule);
+    const auto usage = roomUsage(data, schedule);
     std::ostringstream result;
-    result << "{\"revision\":" << state.revision << ",\"assignments\":[";
+    result << "{\"assignments\":[";
     const char* comma = "";
     for (const auto& entry : schedule.assignments) {
         result << comma << placementJson(data, entry);
@@ -185,16 +143,7 @@ std::string scheduleJson(const State& state, const std::vector<Change>& changes,
         result << comma << "{\"id\":" << jsonString(room.id)
                << ",\"name\":" << jsonString(room.name) << ",\"type\":" << jsonString(room.type)
                << ",\"equipment\":" << jsonString(equipmentList(room.equipment)) << ",\"capacity\":" << room.capacity
-               << ",\"hours\":[";
-        RoomUsage total;
-        const char* separator = "";
-        for (const auto hour : usage[i]) {
-            result << separator << '[' << hour.occupied << ',' << hour.available << ']';
-            separator = ",";
-            total.occupied += hour.occupied;
-            total.available += hour.available;
-        }
-        result << "],\"occupied\":" << total.occupied << ",\"available\":" << total.available << '}';
+               << ",\"occupied\":" << usage[i].occupied << ",\"available\":" << usage[i].available << '}';
         comma = ",";
     }
     result << "],\"conflicts\":[";
@@ -310,38 +259,14 @@ std::string traceJson(const Dataset& data) {
     return result.str();
 }
 
-Assignment requestedMove(const State& state, const std::string& body) {
-    std::istringstream input(body);
-    std::string revision, session, room, day, start;
-    if (!std::getline(input, revision, '\t') || !std::getline(input, session, '\t') ||
-        !std::getline(input, room, '\t') || !std::getline(input, day, '\t') ||
-        !std::getline(input, start) || input.peek() != EOF) {
-        throw std::runtime_error("Choose a class, room and published period");
-    }
-    if (revision != std::to_string(state.revision)) throw std::runtime_error("The timetable changed. Refresh before moving a class.");
-    return validateMove(state.data, state.schedule, session, room, parseStart(day, start));
-}
-
 void applyRequest(State& state, const std::string& path, const std::string& body) {
     State next;
-    next.revision = state.revision + 1;
     Repair repair;
     if (path == "/api/schedule") {
         std::istringstream input(body);
         next.data = loadWorkbookTables(input);
-    } else if (path == "/api/import") {
-        std::istringstream input(body);
-        next.data = loadPortableTables(input);
     } else if (path == "/api/dataset") {
         next.data = makeDataset(body);
-    } else if (path == "/api/generate") {
-        const auto split = body.find('\t');
-        const auto seed = split == std::string::npos ? "" : body.substr(split + 1);
-        if (seed.empty() || seed.size() > 10 || seed.find_first_not_of("0123456789") != std::string::npos ||
-            std::stoull(seed) > UINT32_MAX) {
-            throw std::runtime_error("Enter a seed from 0 to 4294967295");
-        }
-        next.data = generateDataset(body.substr(0, split), static_cast<std::uint32_t>(std::stoull(seed)));
     } else {
         if (state.snapshot.empty()) throw std::runtime_error("Load a dataset before changing rooms");
         next.data = state.data;
@@ -360,19 +285,7 @@ void applyRequest(State& state, const std::string& path, const std::string& body
         }
     }
     const bool repaired = path == "/api/closure";
-    if (path == "/api/move") {
-        const auto move = requestedMove(state, body);
-        next.schedule = state.schedule;
-        for (auto& entry : next.schedule.assignments) {
-            if (entry.session == move.session) entry = move;
-        }
-        std::sort(next.schedule.assignments.begin(), next.schedule.assignments.end(), [](const auto& a, const auto& b) {
-            return std::tie(a.interval.start.day, a.interval.start.minute, a.room, a.session) <
-                   std::tie(b.interval.start.day, b.interval.start.minute, b.room, b.session);
-        });
-    } else {
-        next.schedule = repaired ? std::move(repair.schedule) : plan(next.data, Strategy::ColoringBacktracking);
-    }
+    next.schedule = repaired ? std::move(repair.schedule) : plan(next.data, Strategy::ColoringBacktracking);
     next.snapshot = scheduleJson(next, repair.changes, repair.collateral, repaired ? &state.schedule : nullptr);
     state = std::move(next);
 }
@@ -422,8 +335,7 @@ void serve(SOCKET socket, State& state) {
         return;
     }
     if (method == "POST" && (path == "/api/schedule" || path == "/api/dataset" ||
-                            path == "/api/room" || path == "/api/closure" || path == "/api/generate" ||
-                            path == "/api/move" || path == "/api/check-move" || path == "/api/import")) {
+                            path == "/api/room" || path == "/api/closure")) {
         const auto origin = headers.find("origin");
         if (origin != headers.end() && origin->second != "http://" + host) {
             errorReply(socket, "403 Forbidden", "Use the local RoomSync page to generate the timetable");
@@ -448,11 +360,6 @@ void serve(SOCKET socket, State& state) {
             return;
         }
         try {
-            if (path == "/api/check-move") {
-                requestedMove(state, data.substr(bodyStart, size));
-                reply(socket, "200 OK", "application/json; charset=utf-8", "{\"valid\":true}");
-                return;
-            }
             applyRequest(state, path, data.substr(bodyStart, size));
             reply(socket, "200 OK", "application/json; charset=utf-8", state.snapshot);
         } catch (const std::runtime_error& error) {
@@ -475,18 +382,11 @@ void serve(SOCKET socket, State& state) {
         }
         return;
     }
-    if (method == "GET" && path == "/api/data") {
-        if (state.snapshot.empty()) errorReply(socket, "409 Conflict", "Load a dataset first");
-        else reply(socket, "200 OK", "application/json; charset=utf-8", datasetJson(state.data));
-        return;
-    }
-
     static const std::unordered_map<std::string, std::pair<std::string, std::string>> assets{
         {"/", {"web/index.html", "text/html; charset=utf-8"}},
         {"/style.css", {"web/style.css", "text/css; charset=utf-8"}},
         {"/app.js", {"web/app.js", "text/javascript; charset=utf-8"}},
         {"/lab.js", {"web/lab.js", "text/javascript; charset=utf-8"}},
-        {"/data.js", {"web/data.js", "text/javascript; charset=utf-8"}},
         {"/workbook.js", {"web/workbook.js", "text/javascript; charset=utf-8"}},
         {"/RoomSync-Sample.xlsx", {"outputs/roomsync-sample/RoomSync-Sample.xlsx",
                                   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}}
