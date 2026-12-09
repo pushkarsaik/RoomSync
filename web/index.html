@@ -9,10 +9,25 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="topbar"><div class="shell masthead"><div class="brand"><span class="mark" aria-hidden="true">▦</span> RoomSync</div><nav aria-label="Workspace"><a href="#dataset-heading">Datasets</a><a href="#results-heading">Timetable</a><a href="#rooms-heading">Rooms</a><a href="#dashboard-heading">Dashboard</a></nav></div></header>
+  <header class="topbar">
+    <div class="shell masthead">
+      <a class="brand" href="#"><span class="mark" aria-hidden="true">▦</span> RoomSync</a>
+      <nav aria-label="Workspace">
+        <a href="#dataset-heading">Data Manager</a><a href="#results-heading" data-live-nav hidden>Dashboard</a>
+        <a href="#lab-heading" data-live-nav hidden>Algorithm Lab</a><a href="#arena" data-live-nav hidden>Strategy Arena</a>
+        <a href="#outage-heading" data-live-nav hidden>Disruption Simulator</a><a href="#about-heading">DSA Map</a>
+      </nav>
+    </div>
+  </header>
   <main class="shell">
-    <h1>Weekly timetable</h1>
-    <p class="intro">Schedule classrooms and labs, then repair the timetable when a room becomes unavailable.</p>
+    <section class="hero" aria-labelledby="hero-title">
+      <div>
+        <p class="hero-context">RVCE CSE · Experiential Learning</p>
+        <h1 id="hero-title">Classroom &amp; lab scheduling</h1>
+        <p class="intro">Build a clash-free timetable, replay the scheduler’s decisions, and see how it responds to a room outage.</p>
+      </div>
+      <button id="sample" class="primary" type="button">Run demo</button>
+    </section>
     <section class="panel dataset" aria-labelledby="dataset-heading">
       <h2 id="dataset-heading">Data Manager</h2>
       <form id="upload" class="upload">
@@ -23,7 +38,6 @@
       </div>
       <div class="actions">
         <button type="submit" class="primary">Generate timetable</button>
-        <button id="sample" type="button">Try sample data</button>
       </div>
       </form>
       <form id="load-dataset" class="upload presets">
@@ -60,7 +74,7 @@
 
     <section id="results" hidden aria-labelledby="results-heading">
       <div class="result-heading">
-        <div><h2 id="results-heading">Generated timetable</h2><p id="totals" class="hint"></p></div>
+        <div><h2 id="results-heading">Weekly timetable</h2><p id="totals" class="hint"></p></div>
         <div class="actions"><button id="export" type="button">Download current view</button><button id="print" type="button">Print timetable</button></div>
       </div>
       <div class="panel">
@@ -126,7 +140,7 @@
             <button type="submit">Save room and regenerate</button>
           </form>
           <form id="closure-form" class="panel controls">
-            <h3>Disruption Simulator · Room outage</h3>
+            <h3 id="outage-heading">Disruption Simulator · Room outage</h3>
             <div class="fields">
               <div class="full"><label for="close-room">Room</label><select id="close-room" required></select></div>
               <div><label for="close-day">Day</label><select id="close-day"><option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option><option>Fri</option><option>Sat</option></select></div>
@@ -160,6 +174,18 @@
           <div class="table-wrap"><table id="heatmap"><thead></thead><tbody></tbody></table></div>
         </div>
       </section>
+    </section>
+    <section class="management panel controls" aria-labelledby="about-heading">
+      <h2 id="about-heading">About &amp; DSA Map</h2>
+      <p class="hint">An RVCE CSE experiential learning project by K Pushkar Sai, K Krishna Kaushal, and K Sreyas Nag.</p>
+      <dl>
+        <dt>Conflict graph</dt><dd>DSATUR colors classes that share faculty or a section using different compatible periods.</dd>
+        <dt>Binary heap</dt><dd>Greedy search ranks classes by eligible-room count. MRV backtracking recomputes that count at each search node.</dd>
+        <dt>Backtracking</dt><dd>The engine tries placements, undoes decisions, and prunes branches that cannot improve the best schedule.</dd>
+        <dt>Hash tables and intervals</dt><dd>Indexed room, faculty, and group bookings expose overlaps and support move validation.</dd>
+        <dt>Reallocation queue</dt><dd>Room outages enqueue displaced classes and prioritize repairs that preserve unaffected placements.</dd>
+        <dt>Arrays and matrices</dt><dd>Room-by-minute arrays measure available and occupied time for the timetable and utilization heatmap.</dd>
+      </dl>
     </section>
   </main>
 </body>

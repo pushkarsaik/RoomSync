@@ -1,19 +1,19 @@
 dataset,strategy,runs,mean_ms,placed,requested,success_pct,room_utilization_pct,conflicts,search_limited
-small,First-fit,5,0.1587,10,10,100.0000,4.7619,0,0
-small,DSATUR + greedy rooms,5,0.1274,10,10,100.0000,4.7619,0,0
-small,DSATUR + MRV backtracking,5,0.1213,10,10,100.0000,4.7619,0,0
-medium,First-fit,5,0.8878,50,50,100.0000,23.8095,0,0
-medium,DSATUR + greedy rooms,5,0.5837,50,50,100.0000,23.8095,0,0
-medium,DSATUR + MRV backtracking,5,0.5625,50,50,100.0000,23.8095,0,0
-large,First-fit,5,8.6131,200,200,100.0000,48.4127,0,0
-large,DSATUR + greedy rooms,5,3.3418,200,200,100.0000,48.4127,0,0
-large,DSATUR + MRV backtracking,5,3.4558,200,200,100.0000,48.4127,0,0
-rvce,First-fit,5,0.5113,36,36,100.0000,17.8571,0,0
-rvce,DSATUR + greedy rooms,5,0.3664,36,36,100.0000,17.8571,0,0
-rvce,DSATUR + MRV backtracking,5,0.3630,36,36,100.0000,17.8571,0,0
-scarce,First-fit,5,0.0066,3,4,75.0000,75.0000,0,0
-scarce,DSATUR + greedy rooms,5,0.0069,3,4,75.0000,75.0000,0,0
-scarce,DSATUR + MRV backtracking,5,0.0169,4,4,100.0000,100.0000,0,0
-stress,First-fit,5,0.0064,1,5,20.0000,100.0000,0,0
-stress,DSATUR + greedy rooms,5,0.0063,1,5,20.0000,100.0000,0,0
-stress,DSATUR + MRV backtracking,5,0.0066,1,5,20.0000,100.0000,0,0
+small,First-fit,5,0.1882,10,10,100.0000,4.7619,0,0
+small,DSATUR + heap greedy,5,0.1432,10,10,100.0000,4.7619,0,0
+small,DSATUR + MRV backtracking,5,0.1395,10,10,100.0000,4.7619,0,0
+medium,First-fit,5,1.2416,50,50,100.0000,23.8095,0,0
+medium,DSATUR + heap greedy,5,0.8535,50,50,100.0000,23.8095,0,0
+medium,DSATUR + MRV backtracking,5,1.0782,50,50,100.0000,23.8095,0,0
+large,First-fit,5,19.6508,200,200,100.0000,48.4127,0,0
+large,DSATUR + heap greedy,5,11.1216,200,200,100.0000,48.4127,0,0
+large,DSATUR + MRV backtracking,5,5.3770,200,200,100.0000,48.4127,0,0
+rvce,First-fit,5,0.6216,36,36,100.0000,17.8571,0,0
+rvce,DSATUR + heap greedy,5,0.7362,36,36,100.0000,17.8571,0,0
+rvce,DSATUR + MRV backtracking,5,0.7274,36,36,100.0000,17.8571,0,0
+scarce,First-fit,5,0.0306,3,4,75.0000,75.0000,0,0
+scarce,DSATUR + heap greedy,5,0.0222,3,4,75.0000,75.0000,0,0
+scarce,DSATUR + MRV backtracking,5,0.0291,4,4,100.0000,100.0000,0,0
+stress,First-fit,5,0.0277,1,5,20.0000,100.0000,0,0
+stress,DSATUR + heap greedy,5,0.0275,1,5,20.0000,100.0000,0,0
+stress,DSATUR + MRV backtracking,5,0.0320,1,5,20.0000,100.0000,0,0

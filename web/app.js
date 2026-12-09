@@ -13,6 +13,7 @@ let timetable;
 let dragged;
 let previewCell;
 let previewVersion = 0;
+let busy = false;
 
 const sample = {
   Rooms: [
@@ -45,8 +46,10 @@ for (const [name, headers] of Object.entries(schema)) {
 }
 
 async function request(path, payload, message, fresh = false) {
+  if (busy) return;
+  busy = true;
   const activeForm = document.activeElement?.form || form;
-  const buttons = [...document.querySelectorAll("form button")];
+  const buttons = [...document.querySelectorAll("form button"), get("sample")];
   buttons.forEach((button) => { button.disabled = true; });
   activeForm.setAttribute("aria-busy", "true");
   status.removeAttribute("data-error");
@@ -76,6 +79,7 @@ async function request(path, payload, message, fresh = false) {
     get("totals").textContent = `${count} of ${count + missing} sessions scheduled · ${missing} unassigned · ${timetable.conflicts.length} conflicts`;
     get("results").hidden = false;
     get("data-export").hidden = false;
+    for (const link of document.querySelectorAll("[data-live-nav]")) link.hidden = false;
     status.textContent = !payload ? "Current timetable loaded."
       : path === "/api/move" ? "Class moved."
       : path === "/api/closure" ? "Room closure applied." : "Timetable generated.";
@@ -84,6 +88,7 @@ async function request(path, payload, message, fresh = false) {
     status.dataset.error = "";
     status.textContent = error.message;
   } finally {
+    busy = false;
     activeForm.removeAttribute("aria-busy");
     buttons.forEach((button) => { button.disabled = false; });
   }
@@ -131,6 +136,7 @@ function showTimetable() {
         const card = document.createElement("article");
         card.className = `meeting ${row.type === "lab" ? "lab" : "lecture"}`;
         card.dataset.session = row.id;
+        makeDraggable(card, row.id);
         if (conflicts.has(row.id)) card.classList.add("conflicted");
         const title = document.createElement("strong");
         title.textContent = row.course;
@@ -262,6 +268,17 @@ function clearPreview() {
   previewCell = undefined;
 }
 
+function makeDraggable(card, id) {
+  card.draggable = true;
+  card.addEventListener("dragstart", (event) => {
+    if (busy) { event.preventDefault(); return; }
+    dragged = id;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", id);
+  });
+  card.addEventListener("dragend", () => { dragged = undefined; clearPreview(); });
+}
+
 function moveBody(id, cell) {
   return [timetable.revision, id, cell.dataset.room, cell.dataset.day, cell.dataset.start].join("\t");
 }
@@ -312,15 +329,7 @@ function renderRoomGrid() {
         const card = document.createElement("div");
         card.className = `meeting ${entry.type}`;
         card.textContent = start === entry.start ? `${entry.course} · ${entry.section}` : `↳ ${entry.id}`;
-        if (start === entry.start) {
-          card.draggable = true;
-          card.addEventListener("dragstart", (event) => {
-            dragged = entry.id;
-            event.dataTransfer.effectAllowed = "move";
-            event.dataTransfer.setData("text/plain", entry.id);
-          });
-          card.addEventListener("dragend", () => { dragged = undefined; clearPreview(); });
-        }
+        if (start === entry.start) makeDraggable(card, entry.id);
         cell.append(card);
       }
     }
