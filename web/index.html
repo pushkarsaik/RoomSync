@@ -9,93 +9,102 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="shell masthead">
-      <a class="brand" href="/">RoomSync</a>
-      <nav aria-label="Schedule" data-live-nav hidden>
-        <a href="#results-heading">Timetable</a>
-        <a href="#rooms-heading">Rooms</a>
-        <a href="#lab-heading">Algorithm lab</a>
-        <a href="#arena">Benchmarks</a>
+      <a class="brand" href="#main">RoomSync</a>
+      <nav class="nav" aria-label="Workspace">
+        <a href="#results-heading" data-live-nav hidden>Timetable</a>
+        <a href="#dataset-heading" aria-current="location">Upload &amp; samples</a>
+        <a href="#rooms-heading" data-live-nav hidden>Rooms</a>
+        <a href="#lab-heading" data-live-nav hidden>Algorithm lab</a>
+        <a href="#dashboard-heading" data-live-nav hidden>Benchmarks</a>
       </nav>
     </div>
   </header>
-  <main class="shell">
-    <h1>Classroom and lab scheduling</h1>
-    <section class="panel dataset" aria-labelledby="dataset-heading">
-      <h2 id="dataset-heading">Schedule input</h2>
-      <form id="upload" class="upload">
-      <div>
-        <label for="workbook">Excel workbook</label>
-        <input id="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="upload-hint" required>
-        <p id="upload-hint" class="hint">.xlsx files up to 10 MB. <a href="/RoomSync-Sample.xlsx" download>Download sample workbook</a></p>
-      </div>
-      <div class="actions">
-        <button type="submit" class="primary">Generate timetable</button>
-      </div>
-      </form>
-      <form id="load-dataset" class="upload presets">
-        <div>
-          <label for="profile">Sample dataset</label>
-          <select id="profile">
-            <option value="rvce">RVCE-style CSE (36 classes)</option>
-            <option value="scarce">Room scarcity (4 classes)</option>
-            <option value="stress">Infeasible schedule (5 classes)</option>
-          </select>
-        </div>
-        <button type="submit">Load sample</button>
-      </form>
-    </section>
-    <p id="status" tabindex="-1" role="status" aria-live="polite" class="status"></p>
+  <main id="main" class="shell">
+    <div class="page-heading">
+      <h1>Classroom and lab scheduling</h1>
+      <p>Generate a weekly timetable from your own workbook or a sample dataset.</p>
+    </div>
 
-    <details class="panel format">
-      <summary>Workbook format</summary>
-      <p>Put these headers in row 1 of the named sheets. Add a separate Teaching Plan row for the lecture and the lab if a course has both.</p>
-      <dl id="schema"></dl>
-      <p>Use a section ID like <code>3A</code> or a selector like <code>semester:3</code> to apply a plan to all sections in that semester. Room types are <code>classroom</code> and <code>lab</code>. Separate equipment with <code>|</code>. Use <code>Mon</code>–<code>Sat</code> and 24-hour times.</p>
-    </details>
+    <section class="panel dataset" aria-labelledby="dataset-heading">
+      <div class="panel-heading">
+        <h2 id="dataset-heading">Upload &amp; samples</h2>
+        <a href="/RoomSync-Sample.xlsx" download>Download sample workbook</a>
+      </div>
+      <div class="input-grid">
+        <form id="upload" class="upload">
+          <div class="field">
+            <label for="workbook">Excel workbook</label>
+            <input id="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="upload-hint" required>
+            <p id="upload-hint" class="hint">XLSX, up to 10 MB</p>
+          </div>
+          <button type="submit" class="primary">Generate timetable</button>
+        </form>
+        <form id="load-dataset" class="upload presets">
+          <div class="field">
+            <label for="profile">Sample dataset</label>
+            <select id="profile">
+              <option value="rvce">RVCE-style CSE (36 classes)</option>
+              <option value="scarce">Room scarcity (4 classes)</option>
+              <option value="stress">Infeasible schedule (5 classes)</option>
+            </select>
+            <p class="hint">Use built-in data without an upload.</p>
+          </div>
+          <button type="submit">Load sample</button>
+        </form>
+      </div>
+      <details class="format">
+        <summary>Workbook format</summary>
+        <p>Put these headers in row 1 of the named sheets. Use separate Teaching Plan rows for lectures and labs.</p>
+        <dl id="schema"></dl>
+        <p>Use a section ID like <code>3A</code> or a selector like <code>semester:3</code>. Room types are <code>classroom</code> and <code>lab</code>. Separate equipment with <code>|</code>. Use <code>Mon</code>–<code>Sat</code> and 24-hour times.</p>
+      </details>
+    </section>
+    <div id="status" tabindex="-1" role="status" aria-live="polite" class="notice" hidden></div>
+    <section id="start-state" class="panel empty-state" aria-labelledby="start-title" hidden>
+      <h2 id="start-title">No timetable yet</h2>
+      <p>Generate a timetable from an Excel workbook or load a sample above.</p>
+    </section>
 
     <section id="results" hidden aria-labelledby="results-heading">
       <div class="result-heading">
-        <div><h2 id="results-heading">Weekly timetable</h2><p id="totals" class="hint"></p></div>
+        <h2 id="results-heading">Weekly timetable</h2>
         <div class="actions"><button id="export" type="button">Export CSV</button><button id="print" type="button">Print timetable</button></div>
+      </div>
+      <div id="totals" class="metrics" aria-label="Schedule totals">
+        <div class="panel metric"><span>Scheduled</span><strong id="count-scheduled"></strong></div>
+        <div class="panel metric"><span>Unassigned</span><strong id="count-unassigned"></strong></div>
+        <div class="panel metric"><span>Conflicts</span><strong id="count-conflicts"></strong></div>
       </div>
       <div class="panel timetable-panel">
         <div class="filters">
           <div><label for="view">View by</label><select id="view"><option value="section">Group / section</option><option value="room">Room</option><option value="faculty">Faculty</option></select></div>
           <div><label id="filter-label" for="filter">Section</label><select id="filter"></select></div>
+          <div class="legend" aria-label="Class types">
+            <span class="chip">Classroom</span><span class="chip chip-lab">Lab</span>
+          </div>
         </div>
-        <div class="table-wrap">
+        <p class="scroll-hint hint" id="scroll-hint">Scroll horizontally to see the rest of the week.</p>
+        <div id="week-scroll" class="table-wrap week-scroll" role="region" aria-label="Weekly timetable grid" tabindex="0">
           <table id="schedule" class="week" aria-label="Weekly timetable">
             <thead><tr><th scope="col">Period</th><th scope="col">Mon</th><th scope="col">Tue</th><th scope="col">Wed</th><th scope="col">Thu</th><th scope="col">Fri</th><th scope="col">Sat</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
-        <p id="empty" class="empty" hidden>No sessions are scheduled for this view.</p>
+        <div id="empty" class="empty-state" hidden>
+          <strong>No classes in this view</strong>
+          <p>Choose another section, room, or faculty member.</p>
+          <button id="reset-filter" type="button">Clear filter</button>
+        </div>
       </div>
-      <section id="conflict-panel" hidden class="panel issues" aria-labelledby="conflict-heading">
+      <section id="conflict-panel" hidden class="panel issues issues-danger" aria-labelledby="conflict-heading">
         <h3 id="conflict-heading">Booking conflicts</h3><ul></ul>
       </section>
-      <section id="unassigned" hidden aria-labelledby="unassigned-heading" class="panel issues">
+      <section id="unassigned" hidden aria-labelledby="unassigned-heading" class="panel issues issues-warning">
         <h3 id="unassigned-heading">Unassigned classes</h3>
         <ul></ul>
-      </section>
-      <section id="lab" class="management" aria-labelledby="lab-heading">
-        <h2 id="lab-heading">Algorithm lab</h2>
-        <div class="panel controls">
-          <div class="actions">
-            <button id="lab-load" type="button">Load search trace</button>
-            <button id="lab-play" type="button" disabled>Play</button>
-            <button id="lab-step" type="button" disabled>Step</button>
-            <button id="lab-reset" type="button" disabled>Reset</button>
-            <div><label for="lab-speed">Speed</label><select id="lab-speed"><option value="600">Slow</option><option value="240" selected>Normal</option><option value="50">Fast</option></select></div>
-          </div>
-          <p id="lab-status" class="hint" role="status">Load the trace to replay graph coloring and room search.</p>
-          <div class="lab-grid" id="lab-grid" hidden>
-            <svg id="lab-graph" viewBox="0 0 650 540" role="img" aria-label="Class conflict graph"></svg>
-            <div><h3>Search state</h3><p id="lab-counters"></p><p id="lab-event"></p><ol id="lab-stack" aria-label="Current room choices"></ol></div>
-          </div>
-        </div>
       </section>
       <section class="management" aria-labelledby="rooms-heading">
         <h2 id="rooms-heading">Room administration</h2>
@@ -110,7 +119,7 @@
               <div><label for="room-capacity">Capacity</label><input id="room-capacity" type="number" min="1" max="2147483647" required></div>
               <div class="full"><label for="room-equipment">Equipment</label><input id="room-equipment" placeholder="projector|whiteboard"></div>
             </div>
-            <button type="submit">Save room and regenerate</button>
+            <button type="submit" class="primary">Save room and regenerate</button>
           </form>
           <form id="closure-form" class="panel controls">
             <h3 id="outage-heading">Room closure</h3>
@@ -120,25 +129,46 @@
               <div><label for="close-mode">Closure</label><select id="close-mode"><option value="period">One period</option><option value="range">Time range</option><option value="day">All day</option></select></div>
               <div id="close-period-field" class="full"><label for="close-period">Period starts</label><select id="close-period"></select></div>
               <div id="close-start-field" hidden><label for="close-start">Start</label><input id="close-start" type="time" value="09:00"></div>
-              <div id="close-end-field" hidden><label for="close-end">End</label><input id="close-end" value="11:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]|24:00" placeholder="HH:MM"></div>
+              <div id="close-end-field" hidden><label for="close-end">End</label><input id="close-end" value="11:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]|24:00" placeholder="HH:MM" aria-label="End time (HH:MM)"></div>
             </div>
-            <button type="submit" class="primary">Close room and repair</button>
+            <button type="submit" class="danger">Close room and repair</button>
             <p class="hint">Closures apply to the current dataset until you load it again.</p>
           </form>
         </div>
         <section id="repair" class="panel issues" hidden aria-labelledby="repair-heading">
           <h3 id="repair-heading">Before and after</h3><p id="repair-summary" class="hint"></p>
-          <div class="table-wrap"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Moved</th><th scope="col">Lost</th><th scope="col">Newly placed</th><th scope="col">Total placed</th></tr></thead><tbody id="disruption-scores"></tbody></table></div>
-          <div class="table-wrap"><table><thead><tr><th scope="col">Class</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody id="repair-body"></tbody></table></div>
+          <div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Moved</th><th scope="col">Lost</th><th scope="col">Newly placed</th><th scope="col">Total placed</th></tr></thead><tbody id="disruption-scores"></tbody></table></div>
+          <div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">Class</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody id="repair-body"></tbody></table></div>
         </section>
+      </section>
+      <section id="lab" class="management" aria-labelledby="lab-heading">
+        <h2 id="lab-heading">Algorithm lab</h2>
+        <div class="panel controls">
+          <div class="actions">
+            <button id="lab-load" class="primary" type="button">Load search trace</button>
+            <button id="lab-play" type="button" disabled>Play</button>
+            <button id="lab-step" type="button" disabled>Step</button>
+            <button id="lab-reset" type="button" disabled>Reset</button>
+            <div><label for="lab-speed">Speed</label><select id="lab-speed"><option value="320">Slow</option><option value="85" selected>Normal</option><option value="fast">Fast</option></select></div>
+          </div>
+          <p id="lab-status" class="hint" role="status">Load the trace to replay graph coloring and room search.</p>
+          <div class="lab-grid" id="lab-grid" hidden>
+            <svg id="lab-graph" viewBox="0 0 650 540" role="img" aria-label="Class conflict graph"></svg>
+            <div class="lab-state"><h3>Search state</h3><p id="lab-counters"></p><p id="lab-event"></p><ol id="lab-stack" aria-label="Current room choices"></ol></div>
+          </div>
+        </div>
       </section>
       <section class="management" aria-labelledby="dashboard-heading">
         <h2 id="dashboard-heading">Utilization and benchmarks</h2>
         <div class="dashboard-grid">
           <div class="panel controls"><h3>Room utilization</h3><p class="hint">Occupied minutes divided by available minutes.</p><div id="usage"></div></div>
-          <div class="panel controls" id="arena"><h3>Strategy comparison</h3><p class="hint">The three strategies start from scratch on the same dataset and closures.</p>
-            <button id="run-all" type="button">Run benchmark</button><p id="arena-status" class="hint" role="status"></p>
-            <div class="table-wrap"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Time (ms)</th><th scope="col">Placed</th><th scope="col">Success</th><th scope="col">Utilization</th><th scope="col">Conflicts</th></tr></thead><tbody id="strategies"></tbody></table></div>
+          <div class="panel controls" id="arena">
+            <div class="panel-heading">
+              <div><h3>Strategy comparison</h3><p class="hint">All strategies use the same dataset and room closures.</p></div>
+              <button id="run-all" class="primary" type="button">Run benchmark</button>
+            </div>
+            <p id="arena-status" class="hint" role="status"></p>
+            <div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">Strategy</th><th scope="col">Time (ms)</th><th scope="col">Placed</th><th scope="col">Success</th><th scope="col">Utilization</th><th scope="col">Conflicts</th></tr></thead><tbody id="strategies"></tbody></table></div>
           </div>
         </div>
       </section>

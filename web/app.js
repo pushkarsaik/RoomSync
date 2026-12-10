@@ -10,6 +10,42 @@ const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const labels = { section: "Group / section", room: "Room", faculty: "Faculty" };
 let timetable;
 let busy = false;
+let noticeTimer;
+
+function showNotice(state, message) {
+  clearTimeout(noticeTimer);
+  status.dataset.state = state;
+  status.hidden = !message;
+  status.textContent = message;
+  if (state === "success") {
+    noticeTimer = setTimeout(() => { status.hidden = true; }, 3500);
+  }
+}
+
+function updateNavigation() {
+  const links = document.querySelectorAll(".nav a:not([hidden])");
+  const current = [...links].find((link) => link.hash === location.hash)
+    || [...links].find((link) => link.hash === (timetable ? "#results-heading" : "#dataset-heading"));
+  for (const link of links) {
+    if (link === current) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  }
+}
+
+function updateTotals() {
+  const { assignments, unassigned, conflicts } = timetable;
+  const values = [
+    ["count-scheduled", assignments.length + " / " + (assignments.length + unassigned.length), ""],
+    ["count-unassigned", unassigned.length, unassigned.length ? "warning" : ""],
+    ["count-conflicts", conflicts.length, conflicts.length ? "error" : "success"],
+  ];
+  for (const [id, value, state] of values) {
+    const element = get(id);
+    element.textContent = value;
+    element.parentElement.dataset.state = state;
+  }
+}
+
 
 for (const [name, headers] of Object.entries(schema)) {
   const label = document.createElement("dt");
@@ -28,8 +64,7 @@ async function request(path, payload, message, fresh = false) {
   const buttons = document.querySelectorAll("form button");
   buttons.forEach((button) => { button.disabled = true; });
   activeForm.setAttribute("aria-busy", "true");
-  status.removeAttribute("data-error");
-  status.textContent = message;
+  showNotice("loading", message);
   try {
     const response = await fetch(path, payload ? {
       method: "POST",
@@ -39,7 +74,8 @@ async function request(path, payload, message, fresh = false) {
     const result = await response.json();
     if (!response.ok) throw new Error(result?.error || "The timetable could not be loaded.");
     if (!result) {
-      status.textContent = "";
+      get("start-state").hidden = false;
+      showNotice("", "");
       return;
     }
     timetable = result;
@@ -49,18 +85,21 @@ async function request(path, payload, message, fresh = false) {
     setRooms(!fresh);
     showDashboard();
     showRepair(timetable.repaired);
-    const count = timetable.assignments.length;
-    const missing = timetable.unassigned.length;
-    get("totals").textContent = `${count} of ${count + missing} sessions scheduled · ${missing} unassigned · ${timetable.conflicts.length} conflicts`;
+    updateTotals();
+    get("start-state").hidden = true;
     get("results").hidden = false;
     for (const link of document.querySelectorAll("[data-live-nav]")) link.hidden = false;
-    status.textContent = !payload ? "Current timetable loaded."
-      : path === "/api/closure" ? "Room closure applied." : "Timetable generated.";
-    if (timetable.limited) status.textContent += " The search limit was reached. The best schedule found is shown.";
+    updateNavigation();
+    if (timetable.limited) {
+      showNotice("warning", "The search limit was reached. Showing the best timetable found.");
+    } else if (payload) {
+      showNotice("success", path === "/api/closure" ? "Room closure applied." : "Timetable generated.");
+    } else {
+      showNotice("", "");
+    }
   } catch (error) {
-    status.dataset.error = "";
-    status.textContent = error.message;
-    status.focus();
+    if (!timetable) get("start-state").hidden = false;
+    showNotice("error", error.message);
   } finally {
     busy = false;
     activeForm.removeAttribute("aria-busy");
@@ -114,6 +153,7 @@ function showTimetable() {
         const title = document.createElement("strong");
         title.textContent = row.course;
         const details = document.createElement("span");
+        details.className = "meeting-meta";
         details.textContent = `${typeName(row.type)} · ${row.start}–${row.end}`;
         const resources = document.createElement("span");
         resources.textContent = `${row.section} · ${row.room} · ${row.faculty}`;
@@ -128,7 +168,11 @@ function showTimetable() {
     }
     return tr;
   }));
-  get("empty").hidden = assignments.length > 0;
+  const empty = assignments.length === 0;
+  get("empty").hidden = !empty;
+  get("week-scroll").hidden = empty;
+  get("scroll-hint").hidden = empty;
+  get("reset-filter").hidden = !filter.value;
   get("export").disabled = assignments.length === 0;
   const problems = timetable.unassigned.filter((row) => view.value === "room" || !filter.value || row[view.value] === filter.value);
   const unassigned = get("unassigned");
@@ -213,6 +257,7 @@ function showDashboard() {
 }
 
 function showComparison(rows, caption) {
+  get("arena-status").removeAttribute("data-state");
   get("arena-status").textContent = caption;
   get("strategies").replaceChildren(...rows.map((row) => textRow([
     row.name + (row.limited ? " (search limit)" : ""), row.ms.toFixed(3), `${row.placed}/${row.requested}`,
@@ -269,6 +314,7 @@ get("run-all").addEventListener("click", async (event) => {
   const button = event.currentTarget;
   const current = timetable;
   button.disabled = true;
+  get("arena-status").removeAttribute("data-state");
   get("arena-status").textContent = "Benchmarking all three strategies…";
   try {
     const response = await fetch("/api/compare");
@@ -276,7 +322,10 @@ get("run-all").addEventListener("click", async (event) => {
     if (!response.ok) throw new Error(rows.error);
     if (current === timetable) showComparison(rows, "Mean runtime across five runs per strategy.");
   } catch (error) {
-    if (current === timetable) get("arena-status").textContent = error.message;
+    if (current === timetable) {
+      get("arena-status").dataset.state = "error";
+      get("arena-status").textContent = error.message;
+    }
   } finally {
     button.disabled = false;
   }
@@ -302,6 +351,12 @@ get("closure-form").addEventListener("submit", (event) => {
 });
 view.addEventListener("change", () => setFilters());
 filter.addEventListener("change", showTimetable);
+get("reset-filter").addEventListener("click", () => {
+  filter.value = "";
+  showTimetable();
+  filter.focus();
+});
+window.addEventListener("hashchange", updateNavigation);
 get("export").addEventListener("click", download);
 get("print").addEventListener("click", () => window.print());
 request("/api/timetable", null, "Checking for a current timetable…", true);
